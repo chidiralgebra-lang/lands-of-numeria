@@ -140,6 +140,15 @@ export default function App() {
     level: LevelDef;
     teamConfig?: LocalTeamConfig;
   } | null>(null);
+  const [areaAssistUsage, setAreaAssistUsage] = useState<{
+    areaId: string | null;
+    eliminateUsed: boolean;
+    shieldUsed: boolean;
+  }>({
+    areaId: null,
+    eliminateUsed: false,
+    shieldUsed: false,
+  });
   const [lastResult, setLastResult] = useState<AttemptRecord | null>(null);
 
   const [showHowToPlay, setShowHowToPlay] = useState(false);
@@ -343,6 +352,14 @@ export default function App() {
     }));
   };
 
+  const syncAssistQuotaForArea = (targetAreaId: string, forceReset = false) => {
+    setAreaAssistUsage((prev) =>
+      forceReset || prev.areaId !== targetAreaId
+        ? { areaId: targetAreaId, eliminateUsed: false, shieldUsed: false }
+        : prev
+    );
+  };
+
   const handleStartSoloLevel = (area: AreaDef, level: LevelDef) => {
     const areaUnlocked =
       settings.unlockAllAreas ||
@@ -360,6 +377,7 @@ export default function App() {
     if (!areaUnlocked || !prevLvlCompleted) return;
 
     soundEngine.playMenuClick();
+    syncAssistQuotaForArea(area.id);
     setActiveBattle({ mode: 'solo', area, level });
     setScreen('BATTLE_ARENA');
   };
@@ -377,6 +395,7 @@ export default function App() {
       rewardXp: 100,
       rewardCoins: 40,
     };
+    syncAssistQuotaForArea(chosenArea.id, true);
     setActiveBattle({ mode: 'local_team', area: chosenArea, level: teamLevel, teamConfig: config });
     setScreen('BATTLE_ARENA');
   };
@@ -500,6 +519,7 @@ export default function App() {
     const { nextTarget, isGrandChampion } = recordBattleCompletion(record);
     if (nextTarget) {
       soundEngine.playMenuClick();
+      syncAssistQuotaForArea(nextTarget.area.id);
       setActiveBattle({ mode: 'solo', area: nextTarget.area, level: nextTarget.level });
       setScreen('BATTLE_ARENA');
     } else if (isGrandChampion) {
@@ -523,6 +543,7 @@ export default function App() {
       rewardXp: 60,
       rewardCoins: 25,
     };
+    syncAssistQuotaForArea(matchArea.id);
     setActiveBattle({ mode: 'solo', area: matchArea, level: customLevel });
     setScreen('BATTLE_ARENA');
   };
@@ -536,6 +557,7 @@ export default function App() {
     setSettings(DEFAULT_SETTINGS);
     setProfile(DEFAULT_PROFILE);
     setAttempts([]);
+    setAreaAssistUsage({ areaId: null, eliminateUsed: false, shieldUsed: false });
     setNextMissionTarget(null);
     setMapTransitionFromAreaId(null);
     setFocusedAreaId(DEFAULT_AREAS[0]?.id || '');
@@ -553,6 +575,7 @@ export default function App() {
     setAttempts([]);
     setLastResult(null);
     setActiveBattle(null);
+    setAreaAssistUsage({ areaId: null, eliminateUsed: false, shieldUsed: false });
     setNextMissionTarget(null);
     setMapTransitionFromAreaId(null);
     void clearSiteAttemptsOnServer();
@@ -636,6 +659,7 @@ export default function App() {
               setMapTransitionFromAreaId(null);
               setNextMissionTarget(null);
               setActiveBattle(null);
+              setAreaAssistUsage({ areaId: null, eliminateUsed: false, shieldUsed: false });
               setLastResult(null);
               setIsNewAdventureSetup(false);
             }
@@ -687,6 +711,26 @@ export default function App() {
               : null
           }
           isChallengeStage={isFinalChallengeBattle(areas, activeBattle.area.id, activeBattle.level.id)}
+          eliminateUsedInArea={
+            areaAssistUsage.areaId === activeBattle.area.id && areaAssistUsage.eliminateUsed
+          }
+          shieldUsedInArea={
+            areaAssistUsage.areaId === activeBattle.area.id && areaAssistUsage.shieldUsed
+          }
+          onUseEliminateInArea={() =>
+            setAreaAssistUsage((prev) => ({
+              areaId: activeBattle.area.id,
+              eliminateUsed: true,
+              shieldUsed: prev.areaId === activeBattle.area.id ? prev.shieldUsed : false,
+            }))
+          }
+          onUseShieldInArea={() =>
+            setAreaAssistUsage((prev) => ({
+              areaId: activeBattle.area.id,
+              eliminateUsed: prev.areaId === activeBattle.area.id ? prev.eliminateUsed : false,
+              shieldUsed: true,
+            }))
+          }
           profile={profile}
           settings={settings}
           onToggleMute={handleToggleMute}
@@ -733,6 +777,7 @@ export default function App() {
           onContinueNext={() => {
             if (!nextMissionTarget) return;
             soundEngine.playMenuClick();
+            syncAssistQuotaForArea(nextMissionTarget.area.id);
             setActiveBattle({
               mode: 'solo',
               area: nextMissionTarget.area,

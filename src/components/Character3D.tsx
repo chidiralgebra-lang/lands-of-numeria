@@ -1525,6 +1525,8 @@ export function updateCharacterRigAnimation(
     reducedMotion: boolean;
     facingDir: 1 | -1; // 1 = Hero (left facing right), -1 = Monster (right facing left)
     baseX: number;
+    baseZ?: number;
+    lungeZ?: number;
     entryOffsetX: number;
     shieldVisible?: boolean;
   }
@@ -1539,6 +1541,8 @@ export function updateCharacterRigAnimation(
     reducedMotion,
     facingDir,
     baseX,
+    baseZ = 0,
+    lungeZ = 0,
     entryOffsetX,
     shieldVisible = false,
   } = params;
@@ -1546,6 +1550,7 @@ export function updateCharacterRigAnimation(
   const progress = poseDuration > 0 ? THREE.MathUtils.clamp(1 - poseTimer / poseDuration, 0, 1) : 0;
 
   let targetX = baseX + entryOffsetX;
+  let targetZ = baseZ;
   let targetY = rig.baseY;
   let targetRotZ = 0;
   let targetRotX = 0;
@@ -1565,6 +1570,7 @@ export function updateCharacterRigAnimation(
   } else if (pose === 'attack') {
     const lungeArc = Math.sin(progress * Math.PI);
     targetX += facingDir * lungeArc * 1.45;
+    targetZ += lungeZ * lungeArc;
     targetY += lungeArc * 0.22;
     targetRotZ = -facingDir * lungeArc * 0.24;
     targetScaleX = rig.baseScale * (1 + lungeArc * 0.08);
@@ -1573,6 +1579,7 @@ export function updateCharacterRigAnimation(
     const decay = 1 - progress;
     const shake = reducedMotion ? 0 : Math.sin(time * 58) * 0.14 * decay;
     targetX += -facingDir * 0.48 * decay + shake;
+    targetZ += -lungeZ * 0.22 * decay;
     targetRotZ = facingDir * 0.22 * decay;
     targetScaleX = rig.baseScale * (1 - 0.08 * decay);
     targetScaleY = rig.baseScale * (1 + 0.08 * decay);
@@ -1594,6 +1601,7 @@ export function updateCharacterRigAnimation(
 
   const dampRate = pose === 'hit' ? 24 : 13;
   rig.root.position.x = THREE.MathUtils.damp(rig.root.position.x, targetX, dampRate, dt);
+  rig.root.position.z = THREE.MathUtils.damp(rig.root.position.z, targetZ, dampRate, dt);
   rig.bodyGroup.position.y = THREE.MathUtils.damp(rig.bodyGroup.position.y, targetY, dampRate, dt);
   rig.bodyGroup.rotation.z = THREE.MathUtils.damp(rig.bodyGroup.rotation.z, targetRotZ, dampRate, dt);
   rig.bodyGroup.rotation.x = THREE.MathUtils.damp(rig.bodyGroup.rotation.x, targetRotX, dampRate, dt);

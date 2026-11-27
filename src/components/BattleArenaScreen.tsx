@@ -45,6 +45,10 @@ interface BattleArenaScreenProps {
   monsters?: Record<string, MonsterDef>;
   nextTarget?: { area: AreaDef; level: LevelDef; isNewArea: boolean } | null;
   isChallengeStage?: boolean;
+  eliminateUsedInArea?: boolean;
+  shieldUsedInArea?: boolean;
+  onUseEliminateInArea?: () => void;
+  onUseShieldInArea?: () => void;
   profile: PlayerProfile;
   settings: GameSettings;
   onToggleMute: () => void;
@@ -83,6 +87,10 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   monsters = MONSTERS,
   nextTarget: _nextTarget,
   isChallengeStage = false,
+  eliminateUsedInArea = false,
+  shieldUsedInArea = false,
+  onUseEliminateInArea,
+  onUseShieldInArea,
   profile,
   settings,
   onToggleMute,
@@ -206,11 +214,16 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
     rubric?: string;
   } | null>(null);
 
-  // Assist tools per question
+  // Assist tools per question & per-area limits
   const [hintRevealed, setHintRevealed] = useState(false);
   const [eliminatedOption, setEliminatedOption] = useState<string | null>(null);
   const [shieldActive, setShieldActive] = useState(false);
+  const [localEliminateUsed, setLocalEliminateUsed] = useState(false);
+  const [localShieldUsed, setLocalShieldUsed] = useState(false);
   const [secondChanceUsed, setSecondChanceUsed] = useState(false);
+
+  const isEliminateExhausted = eliminateUsedInArea || localEliminateUsed;
+  const isShieldExhausted = shieldUsedInArea || localShieldUsed;
 
   // Timer & Paused / End Modals
   const useTimer = settings.timerEnabled && mode === 'solo';
@@ -576,18 +589,29 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   };
 
   const handleEliminateOne = () => {
-    if (!currentQuestion || currentQuestion.type !== 'pilihan_ganda' || eliminatedOption) return;
+    if (
+      !currentQuestion ||
+      currentQuestion.type !== 'pilihan_ganda' ||
+      eliminatedOption ||
+      isEliminateExhausted
+    ) {
+      return;
+    }
     const wrongOpts = (currentQuestion.options || []).filter((o) => o !== currentQuestion.correctAnswer);
     if (wrongOpts.length > 0) {
       soundEngine.playMenuClick();
       setEliminatedOption(wrongOpts[0]);
+      setLocalEliminateUsed(true);
+      onUseEliminateInArea?.();
     }
   };
 
   const handleActivateShield = () => {
-    if (shieldActive) return;
+    if (shieldActive || isShieldExhausted) return;
     soundEngine.playShield();
     setShieldActive(true);
+    setLocalShieldUsed(true);
+    onUseShieldInArea?.();
   };
 
   const handleRetrySameLevel = () => {
@@ -704,10 +728,11 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
         </div>
       </header>
 
-      {/* Battle Stage (Isolated 60fps 3D WebGL Canvas + Non-Hue-Only Perimeter Status Bars) */}
-      <div className="relative h-[14.5rem] sm:h-[17.25rem] md:h-[19.5rem] w-full border-b border-slate-800">
+      {/* Unified Full-3D Battle Stage (60fps WebGL World + Non-Hue-Only Perimeter Status Bars) */}
+      <div className="relative h-[15.25rem] sm:h-[18.25rem] md:h-[20.75rem] w-full border-b border-slate-800">
         <BattleCanvas
           ref={canvasRef}
+          areaId={area.id}
           hero={currentHeroDef}
           equippedAccessory={mode === 'solo' ? profile.equippedAccessory : null}
           monster={monster}
@@ -840,23 +865,41 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
                   {currentQuestion.type === 'pilihan_ganda' && (
                     <button
                       type="button"
-                      disabled={Boolean(eliminatedOption)}
+                      disabled={Boolean(eliminatedOption) || isEliminateExhausted}
                       onClick={handleEliminateOne}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-amber-300 disabled:opacity-45 cursor-pointer"
+                      title={
+                        isEliminateExhausted
+                          ? 'Sudah digunakan di wilayah ini. Tersedia kembali saat pindah wilayah.'
+                          : 'Eliminasi 1 pilihan jawaban salah (1 kali per wilayah)'
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-amber-300 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Eliminasi 1 Opsi</span>
+                      <span>
+                        {isEliminateExhausted ? 'Eliminasi Terpakai (0/1)' : 'Eliminasi 1 Opsi (1/1)'}
+                      </span>
                     </button>
                   )}
 
                   <button
                     type="button"
-                    disabled={shieldActive}
+                    disabled={shieldActive || isShieldExhausted}
                     onClick={handleActivateShield}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-emerald-300 disabled:opacity-45 cursor-pointer"
+                    title={
+                      isShieldExhausted && !shieldActive
+                        ? 'Sudah digunakan di wilayah ini. Tersedia kembali saat pindah wilayah.'
+                        : 'Aktifkan perisai penangkis serangan (1 kali per wilayah)'
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-xs font-semibold text-emerald-300 disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
                   >
                     <Shield className="w-3.5 h-3.5" />
-                    <span>{shieldActive ? 'Perisai Siaga' : 'Aktifkan Perisai'}</span>
+                    <span>
+                      {shieldActive
+                        ? 'Perisai Siaga (0/1)'
+                        : isShieldExhausted
+                        ? 'Perisai Terpakai (0/1)'
+                        : 'Aktifkan Perisai (1/1)'}
+                    </span>
                   </button>
                 </div>
               )}
