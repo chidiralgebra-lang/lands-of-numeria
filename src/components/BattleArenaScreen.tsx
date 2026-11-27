@@ -197,6 +197,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   // Question input & feedback state
   const [textAnswer, setTextAnswer] = useState('');
   const [locked, setLocked] = useState(false);
+  const [lockedQuestionId, setLockedQuestionId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{
     isCorrect: boolean;
     pendingTeacherReview?: boolean;
@@ -223,20 +224,27 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   const victoryFinishedRef = useRef(false);
   const latestVictoryFnRef = useRef<() => void>(() => {});
 
-  // Reset per-question UI state
-  useEffect(() => {
+  const resetQuestionUiState = (showTeamCurtain = false) => {
     setTextAnswer('');
     setLocked(false);
+    setLockedQuestionId(null);
     setFeedback(null);
     setHintRevealed(false);
     setEliminatedOption(null);
     setSecondChanceUsed(false);
     setTimeLeft(settings.secondsPerQuestion);
     questionStartMs.current = Date.now();
-    if (mode === 'local_team' && qIndex > 0) {
+    if (showTeamCurtain) {
       setTeamPrivacyCurtain(true);
     }
-  }, [qIndex, settings.secondsPerQuestion, mode]);
+  };
+
+  // Sync timer duration if teacher settings change
+  useEffect(() => {
+    if (!locked) {
+      setTimeLeft(settings.secondsPerQuestion);
+    }
+  }, [settings.secondsPerQuestion]);
 
   // Question countdown timer
   useEffect(() => {
@@ -290,6 +298,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   const handleTimeout = () => {
     if (locked || !currentQuestion) return;
     setLocked(true);
+    setLockedQuestionId(currentQuestion.id);
     soundEngine.playWrong();
     const dmg = Math.max(8, Math.round(monster.attackPower * 0.75));
     canvasRef.current?.triggerMonsterAttack(dmg, shieldActive);
@@ -348,6 +357,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
     }
 
     setLocked(true);
+    setLockedQuestionId(currentQuestion.id);
     const spentSec = Math.max(1, Math.round((Date.now() - questionStartMs.current) / 1000));
 
     logsRef.current.push({
@@ -521,7 +531,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
     }, 260);
     const resultsTimer = window.setTimeout(() => {
       latestVictoryFnRef.current();
-    }, 1050);
+    }, 1350);
 
     return () => {
       window.clearTimeout(animTimer);
@@ -555,6 +565,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
         setQuestionQueue((prev) => [...prev, ...moreQuestions]);
       }
     }
+    resetQuestionUiState(mode === 'local_team');
     setQIndex(nextIdx);
   };
 
@@ -594,7 +605,9 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
     setCoinsEarned(0);
     setStreak(0);
     setBattleOutcome(null);
+    setShieldActive(false);
     victoryFinishedRef.current = false;
+    resetQuestionUiState(mode === 'local_team');
     canvasRef.current?.resetPose();
   };
 
@@ -691,8 +704,8 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
         </div>
       </header>
 
-      {/* Battle Stage (Isolated 60fps Canvas + Non-Hue-Only Perimeter Status Bars) */}
-      <div className="relative h-[13.75rem] sm:h-[16.25rem] md:h-[18.125rem] w-full border-b border-slate-800">
+      {/* Battle Stage (Isolated 60fps 3D WebGL Canvas + Non-Hue-Only Perimeter Status Bars) */}
+      <div className="relative h-[14.5rem] sm:h-[17.25rem] md:h-[19.5rem] w-full border-b border-slate-800">
         <BattleCanvas
           ref={canvasRef}
           hero={currentHeroDef}
@@ -703,6 +716,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
           accentColor={area.accentColor}
           reducedMotion={settings.reducedMotion}
           animationQuality={settings.animationQuality}
+          shieldActive={shieldActive}
         />
 
         {/* Perimeter HP Status Overlays (no backdrop-filter over active canvas!) */}
@@ -856,17 +870,20 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
 
               {/* Answer Input Area */}
               {(currentQuestion.type === 'pilihan_ganda' || currentQuestion.type === 'benar_salah') && (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                <div key={`opts-${qIndex}-${currentQuestion.id}`} className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   {(currentQuestion.options || []).map((opt, idx) => {
                     const isEliminated = opt === eliminatedOption;
-                    const isCorrectOpt = locked && opt === currentQuestion.correctAnswer;
+                    const isCurrentQuestionLocked =
+                      locked && lockedQuestionId === currentQuestion.id && feedback !== null;
+                    const isCorrectOpt =
+                      isCurrentQuestionLocked && opt === currentQuestion.correctAnswer;
                     return (
                       <button
-                        key={opt}
+                        key={`${qIndex}-${currentQuestion.id}-${idx}`}
                         type="button"
                         disabled={locked || isEliminated}
                         onClick={() => handleSubmitAnswer(opt)}
-                        className={`min-h-[3rem] px-4 py-3 rounded-xl border text-left font-semibold text-base transition-all flex items-center justify-between gap-3 cursor-pointer hc-button ${
+                        className={`min-h-[3rem] px-4 py-3 rounded-xl border text-left font-semibold text-base transition-colors flex items-center justify-between gap-3 cursor-pointer hc-button ${
                           isEliminated
                             ? 'bg-slate-950/40 border-slate-800 text-slate-600 line-through cursor-not-allowed'
                             : isCorrectOpt
