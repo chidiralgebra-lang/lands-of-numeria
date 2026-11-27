@@ -109,8 +109,22 @@ class SoundEngine {
     this.playTone(540, 0.08, 'triangle', 0.12, 0, 720);
   }
 
-  public playFootstep() {
-    this.playTone(150, 0.06, 'sine', 0.08, 0, 95);
+  public playFootstep(pitchMult = 1) {
+    const base = 150 * pitchMult;
+    this.playTone(base, 0.065, 'sine', 0.085, 0, base * 0.62);
+  }
+
+  public playEncounterWhoosh() {
+    this.playTone(110, 0.42, 'sine', 0.12, 0, 260);
+    this.playTone(220, 0.36, 'triangle', 0.09, 0.06, 330);
+    this.playTone(329.63, 0.35, 'triangle', 0.08, 0.14, 392);
+  }
+
+  public playEncounterSting() {
+    this.playTone(293.66, 0.14, 'triangle', 0.14, 0);
+    this.playTone(440.0, 0.18, 'triangle', 0.15, 0.1);
+    this.playTone(587.33, 0.34, 'triangle', 0.18, 0.2);
+    this.playTone(880.0, 0.32, 'sine', 0.1, 0.22);
   }
 
   public playHeroAttack(style: AttackStyle) {

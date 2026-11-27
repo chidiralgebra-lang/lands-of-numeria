@@ -47,6 +47,7 @@ import {
   updateSiteAttemptOnServer,
 } from './utils/siteSync';
 import { BattleArenaScreen } from './components/BattleArenaScreen';
+import { BattleIntroScreen } from './components/BattleIntroScreen';
 import { ChampionCelebrationScreen } from './components/ChampionCelebrationScreen';
 import { HowToPlayModal, SettingsModal } from './components/InfoModals';
 import { OnlineClassScreen } from './components/OnlineClassScreen';
@@ -379,7 +380,7 @@ export default function App() {
     soundEngine.playMenuClick();
     syncAssistQuotaForArea(area.id);
     setActiveBattle({ mode: 'solo', area, level });
-    setScreen('BATTLE_ARENA');
+    setScreen('BATTLE_INTRO');
   };
 
   const handleStartLocalTeam = (config: LocalTeamConfig) => {
@@ -397,7 +398,7 @@ export default function App() {
     };
     syncAssistQuotaForArea(chosenArea.id, true);
     setActiveBattle({ mode: 'local_team', area: chosenArea, level: teamLevel, teamConfig: config });
-    setScreen('BATTLE_ARENA');
+    setScreen('BATTLE_INTRO');
   };
 
   const recordBattleCompletion = (
@@ -521,7 +522,7 @@ export default function App() {
       soundEngine.playMenuClick();
       syncAssistQuotaForArea(nextTarget.area.id);
       setActiveBattle({ mode: 'solo', area: nextTarget.area, level: nextTarget.level });
-      setScreen('BATTLE_ARENA');
+      setScreen('BATTLE_INTRO');
     } else if (isGrandChampion) {
       soundEngine.playLevelUp();
       setScreen('CHAMPION_CELEBRATION');
@@ -695,6 +696,30 @@ export default function App() {
         />
       )}
 
+      {screen === 'BATTLE_INTRO' && activeBattle && (() => {
+        const introHeroId =
+          activeBattle.mode === 'local_team' && activeBattle.teamConfig
+            ? activeBattle.teamConfig.teamAHero
+            : profile.heroId;
+        const introHero = heroes.find((h) => h.id === introHeroId) || heroes[0] || HEROES[0];
+        const introMonster =
+          monsters[activeBattle.level.monsterId] || monsters.slime_angka || MONSTERS.slime_angka;
+
+        return (
+          <BattleIntroScreen
+            key={`intro-${activeBattle.mode}-${activeBattle.area.id}-${activeBattle.level.id}`}
+            area={activeBattle.area}
+            level={activeBattle.level}
+            hero={introHero}
+            equippedAccessory={activeBattle.mode === 'solo' ? profile.equippedAccessory : null}
+            monster={introMonster}
+            reducedMotion={settings.reducedMotion}
+            animationQuality={settings.animationQuality}
+            onComplete={() => setScreen('BATTLE_ARENA')}
+          />
+        );
+      })()}
+
       {screen === 'BATTLE_ARENA' && activeBattle && (
         <BattleArenaScreen
           key={`${activeBattle.mode}-${activeBattle.area.id}-${activeBattle.level.id}`}
@@ -783,7 +808,7 @@ export default function App() {
               area: nextMissionTarget.area,
               level: nextMissionTarget.level,
             });
-            setScreen('BATTLE_ARENA');
+            setScreen('BATTLE_INTRO');
           }}
           onPlayAgain={() => {
             if (activeBattle) setScreen('BATTLE_ARENA');

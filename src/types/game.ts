@@ -2,6 +2,7 @@ export type ScreenState =
   | 'TITLE_MENU'
   | 'PLAYER_SETUP'
   | 'WORLD_MAP'
+  | 'BATTLE_INTRO'
   | 'BATTLE_ARENA'
   | 'CHAMPION_CELEBRATION'
   | 'RESULTS'
