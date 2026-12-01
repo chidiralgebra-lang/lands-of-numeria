@@ -1,5 +1,9 @@
 import * as THREE from 'three';
-import { disposeObject3D } from './Character3D';
+import { disposeObject3D, registerSharedTexture } from './Character3D';
+
+const cachedSkyTextures = new Map<BattleBiomeId, THREE.CanvasTexture>();
+const cachedGroundTextures = new Map<BattleBiomeId, THREE.CanvasTexture>();
+const cachedRuneTextures = new Map<string, THREE.CanvasTexture>();
 
 export type BattleBiomeId = 'forest' | 'cavern' | 'peaks' | 'castle' | 'tower' | 'citadel';
 
@@ -186,7 +190,13 @@ function seededRand(seed: number): () => number {
   };
 }
 
-function createSkyDomeTexture(spec: BiomeLightingSpec): THREE.CanvasTexture {
+function createSkyDomeTexture(
+  biome: BattleBiomeId,
+  spec: BiomeLightingSpec
+): THREE.CanvasTexture {
+  const cached = cachedSkyTextures.get(biome);
+  if (cached) return cached;
+
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 512;
@@ -221,8 +231,8 @@ function createSkyDomeTexture(spec: BiomeLightingSpec): THREE.CanvasTexture {
       }
     }
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = registerSharedTexture(new THREE.CanvasTexture(canvas));
+  cachedSkyTextures.set(biome, tex);
   return tex;
 }
 
@@ -230,6 +240,13 @@ function createArenaGroundTexture(
   biome: BattleBiomeId,
   maxAnisotropy: number
 ): THREE.CanvasTexture {
+  const cached = cachedGroundTextures.get(biome);
+  if (cached) {
+    if (cached.anisotropy !== maxAnisotropy) {
+      cached.anisotropy = maxAnisotropy;
+    }
+    return cached;
+  }
   const size = 512;
   const canvas = document.createElement('canvas');
   canvas.width = size;
@@ -373,18 +390,22 @@ function createArenaGroundTexture(
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = registerSharedTexture(new THREE.CanvasTexture(canvas));
   tex.anisotropy = maxAnisotropy;
   if (biome !== 'tower' && biome !== 'citadel') {
     tex.wrapS = THREE.RepeatWrapping;
     tex.wrapT = THREE.RepeatWrapping;
     tex.repeat.set(4, 4);
   }
+  cachedGroundTextures.set(biome, tex);
   return tex;
 }
 
 function createRuneTabletTexture(symbol: string, accentHex: string): THREE.CanvasTexture {
+  const key = `${symbol}_${accentHex}`;
+  const cached = cachedRuneTextures.get(key);
+  if (cached) return cached;
+
   const canvas = document.createElement('canvas');
   canvas.width = 128;
   canvas.height = 128;
@@ -401,8 +422,8 @@ function createRuneTabletTexture(symbol: string, accentHex: string): THREE.Canva
     ctx.textBaseline = 'middle';
     ctx.fillText(symbol, 64, 66);
   }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
+  const tex = registerSharedTexture(new THREE.CanvasTexture(canvas));
+  cachedRuneTextures.set(key, tex);
   return tex;
 }
 
@@ -787,7 +808,7 @@ export function buildBattleEnvironment3D(
   scene.fog = new THREE.FogExp2(spec.fogColor, spec.fogDensity);
 
   // Sky Dome (BackSide sphere with vertical horizon gradient, unaffected by fog)
-  const skyTex = createSkyDomeTexture(spec);
+  const skyTex = createSkyDomeTexture(biome, spec);
   const skyDome = new THREE.Mesh(
     new THREE.SphereGeometry(52, 24, 16),
     new THREE.MeshBasicMaterial({

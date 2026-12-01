@@ -95,10 +95,25 @@ export function mergeServerSettings(
 }
 
 export function normalizeServerAreas(areas: AreaDef[]): AreaDef[] {
-  return areas.map((a) => ({
-    ...a,
-    bgImage: resolveAreaBgImage(a.bgImage),
-  }));
+  return areas.map((a) => {
+    const isDimensi =
+      a.id === 'dimensi_tantangan' ||
+      a.levels.some((l) => l.id === 'dimensi_lv1' || l.monsterId === 'raja_matematika');
+    return {
+      ...a,
+      bgImage: resolveAreaBgImage(a.bgImage),
+      levels: a.levels.map((l) => {
+        if (isDimensi && (l.id === 'dimensi_lv1' || l.monsterId === 'raja_matematika')) {
+          return {
+            ...l,
+            topicFilter: 'ALL',
+            difficulty: l.difficulty === 'sulit' ? 'sedang_sulit' : l.difficulty,
+          };
+        }
+        return l;
+      }),
+    };
+  });
 }
 
 export async function fetchSiteConfig(): Promise<SiteConfigResponse | null> {

@@ -32,8 +32,13 @@ import {
 } from '../types/game';
 import { soundEngine } from '../utils/audioEngine';
 import { evaluateAnswer } from '../utils/mathEvaluator';
+import {
+  buildNonRepeatingQuestionDeck,
+  getLevelQuestionPools,
+  markQuestionIdUsed,
+} from '../utils/questionPool';
 import { BattleCanvas, BattleCanvasHandle } from './BattleCanvas';
-import { GeometryDiagramSvg } from './CharacterSvg';
+import { GeometryDiagramSvg, HeroPortraitSvg, MonsterBadgeSvg } from './CharacterSvg';
 
 interface BattleArenaScreenProps {
   mode: 'solo' | 'local_team';
@@ -57,26 +62,6 @@ interface BattleArenaScreenProps {
   onExitToMap: () => void;
 }
 
-function shuffleArray<T>(arr: T[]): T[] {
-  const copy = [...arr];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-function isChallengeHotsQuestion(q: Question): boolean {
-  return (
-    q.difficulty === 'sulit' &&
-    (q.id.startsWith('demo-tantangan-') ||
-      Boolean(q.tags?.some((t) => {
-        const lower = t.toLowerCase();
-        return lower === 'dimensi tantangan' || lower === 'hots';
-      })))
-  );
-}
-
 export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   mode,
   area,
@@ -98,74 +83,26 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   onExitToMap,
 }) => {
   const canvasRef = useRef<BattleCanvasHandle | null>(null);
-  const effectiveIsChallenge = Boolean(
-    isChallengeStage || area.id === 'dimensi_tantangan' || level.id === 'dimensi_lv1'
+
+  // Build eligible question pools:
+  // - Final / Dimensi Tantangan (Raja Matematika) uses ALL questions (demo + teacher-added) at 'sedang' or 'sulit' difficulty.
+  // - Earlier levels match their configured topic & difficulty.
+  const { primaryPool, fallbackPool, isFinalChallenge: effectiveIsChallenge } = useMemo(
+    () => getLevelQuestionPools(allQuestions, area, level, isChallengeStage),
+    [allQuestions, area, level, isChallengeStage]
   );
 
-  // Build topic-relevant question pools; enforce HOTS / sulit priority on final level & Dimensi Tantangan
-  const { hotsHardPool, otherHardPool, primaryPool, fallbackPool } = useMemo(() => {
-    const topicPool = allQuestions.filter(
-      (q) => level.topicFilter === 'ALL' || q.topic.toLowerCase() === level.topicFilter.toLowerCase()
+  const [cycleRestartedNotice, setCycleRestartedNotice] = useState(false);
+
+  const buildFreshDeck = (lastQuestionId?: string): { deck: Question[]; didResetPool: boolean } => {
+    const res = buildNonRepeatingQuestionDeck(
+      primaryPool,
+      fallbackPool,
+      area.id,
+      lastQuestionId,
+      { preferGloballyUnseen: effectiveIsChallenge }
     );
-
-    if (effectiveIsChallenge || level.difficulty === 'sulit') {
-      const hotsHard = topicPool.filter((q) => isChallengeHotsQuestion(q));
-      const otherHard = topicPool.filter((q) => q.difficulty === 'sulit' && !isChallengeHotsQuestion(q));
-      const hardTotal = [...hotsHard, ...otherHard];
-      const mediumPool = topicPool.filter((q) => q.difficulty === 'sedang');
-      const easyPool = topicPool.filter((q) => q.difficulty === 'mudah');
-
-      const primary =
-        hardTotal.length > 0 ? hardTotal : mediumPool.length > 0 ? mediumPool : topicPool;
-      // Only include medium/easy fallback if hard questions are very scarce (< 4)
-      const secondary =
-        hardTotal.length >= 4
-          ? []
-          : hardTotal.length > 0
-          ? [...mediumPool, ...(mediumPool.length === 0 ? easyPool : [])]
-          : topicPool.filter((q) => !primary.some((p) => p.id === q.id));
-
-      return {
-        hotsHardPool: hotsHard,
-        otherHardPool: otherHard,
-        primaryPool: primary,
-        fallbackPool: secondary,
-      };
-    }
-
-    // Earlier levels: reserve dedicated HOTS challenge questions for the final stage unless pool is empty
-    const standardTopicPool = topicPool.filter((q) => !isChallengeHotsQuestion(q));
-    const workingPool = standardTopicPool.length > 0 ? standardTopicPool : topicPool;
-    const diffFiltered =
-      level.difficulty === 'campuran'
-        ? workingPool
-        : workingPool.filter((q) => q.difficulty === level.difficulty);
-    const primary = diffFiltered.length > 0 ? diffFiltered : workingPool;
-    const secondary = workingPool.filter((q) => !primary.some((p) => p.id === q.id));
-    return {
-      hotsHardPool: [] as Question[],
-      otherHardPool: [] as Question[],
-      primaryPool: primary,
-      fallbackPool: secondary,
-    };
-  }, [allQuestions, level, effectiveIsChallenge]);
-
-  const buildFreshDeck = (lastQuestionId?: string): Question[] => {
-    const firstBatch =
-      effectiveIsChallenge || level.difficulty === 'sulit'
-        ? hotsHardPool.length > 0 || otherHardPool.length > 0
-          ? [...shuffleArray(hotsHardPool), ...shuffleArray(otherHardPool)]
-          : shuffleArray(primaryPool)
-        : shuffleArray(primaryPool);
-    const secondBatch = shuffleArray(fallbackPool);
-    const combined = [...firstBatch, ...secondBatch];
-    if (combined.length > 1 && lastQuestionId && combined[0].id === lastQuestionId) {
-      const swapIdx = combined.findIndex((q) => q.id !== lastQuestionId);
-      if (swapIdx > 0) {
-        [combined[0], combined[swapIdx]] = [combined[swapIdx], combined[0]];
-      }
-    }
-    return combined;
+    return { deck: res.deck, didResetPool: res.didResetPool };
   };
 
   const monster = monsters[level.monsterId] || monsters.slime_angka || MONSTERS.slime_angka;
@@ -176,9 +113,16 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
       ? (undefined as unknown as HeroId)
       : profile.heroId;
 
-  const [questionQueue, setQuestionQueue] = useState<Question[]>(() => buildFreshDeck());
+  const initialDeckResult = useMemo(() => buildFreshDeck(), []);
+  const [questionQueue, setQuestionQueue] = useState<Question[]>(() => initialDeckResult.deck);
   const [qIndex, setQIndex] = useState(0);
   const currentQuestion = questionQueue[qIndex];
+
+  useEffect(() => {
+    if (initialDeckResult.didResetPool) {
+      setCycleRestartedNotice(true);
+    }
+  }, [initialDeckResult.didResetPool]);
 
   // Turn management for Local Team Battle
   const currentTeam = mode === 'local_team' ? (qIndex % 2 === 0 ? 'A' : 'B') : 'A';
@@ -312,6 +256,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
     if (locked || !currentQuestion) return;
     setLocked(true);
     setLockedQuestionId(currentQuestion.id);
+    markQuestionIdUsed(currentQuestion.id, area.id);
     soundEngine.playWrong();
     const dmg = Math.max(8, Math.round(monster.attackPower * 0.75));
     canvasRef.current?.triggerMonsterAttack(dmg, shieldActive);
@@ -371,6 +316,7 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
 
     setLocked(true);
     setLockedQuestionId(currentQuestion.id);
+    markQuestionIdUsed(currentQuestion.id, area.id);
     const spentSec = Math.max(1, Math.round((Date.now() - questionStartMs.current) / 1000));
 
     logsRef.current.push({
@@ -573,10 +519,13 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
     const nextIdx = qIndex + 1;
     if (nextIdx >= questionQueue.length) {
       const lastId = questionQueue[questionQueue.length - 1]?.id;
-      const moreQuestions = buildFreshDeck(lastId);
-      if (moreQuestions.length > 0) {
-        setQuestionQueue((prev) => [...prev, ...moreQuestions]);
+      const nextBatch = buildFreshDeck(lastId);
+      if (nextBatch.deck.length > 0) {
+        setQuestionQueue((prev) => [...prev, ...nextBatch.deck]);
       }
+      setCycleRestartedNotice(nextBatch.didResetPool);
+    } else if (cycleRestartedNotice) {
+      setCycleRestartedNotice(false);
     }
     resetQuestionUiState(mode === 'local_team');
     setQIndex(nextIdx);
@@ -615,9 +564,12 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
   };
 
   const handleRetrySameLevel = () => {
+    const currentId = currentQuestion?.id;
     logsRef.current = [];
     battleStartMs.current = Date.now();
-    setQuestionQueue(buildFreshDeck());
+    const nextBatch = buildFreshDeck(currentId);
+    setQuestionQueue(nextBatch.deck);
+    setCycleRestartedNotice(nextBatch.didResetPool);
     setQIndex(0);
     setHeroHp(currentHeroDef.baseHp);
     setTeamAHp(120);
@@ -745,50 +697,62 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
         />
 
         {/* Perimeter HP Status Overlays (no backdrop-filter over active canvas!) */}
-        <div className="absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-4 pointer-events-none">
+        <div className="absolute top-3 left-3 right-3 z-20 flex items-start justify-between gap-3 pointer-events-none">
           {/* Hero / Team HP */}
-          <div className="w-48 sm:w-64 bg-slate-950/90 border border-slate-700 rounded-xl p-2.5">
-            <div className="flex items-center justify-between text-xs font-bold mb-1">
-              <span className="text-sky-300 truncate">
-                {mode === 'local_team' && teamConfig
-                  ? `Giliran ${currentTeam === 'A' ? teamConfig.teamAName : teamConfig.teamBName}`
-                  : `${currentHeroDef.name} (${currentHeroDef.archetype})`}
-              </span>
-              <span className="font-mono tabular-nums text-slate-200">
-                HP: {displayedHeroHp}/{displayedHeroMax}
-              </span>
-            </div>
-            <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className={`h-full transition-all duration-200 ${
-                  heroHpPct > 40 ? 'bg-emerald-500' : 'bg-rose-500'
-                }`}
-                style={{ width: `${heroHpPct}%` }}
-              />
-            </div>
-            <div className="mt-1 flex items-center justify-between text-[11px] text-slate-300">
-              <span>Status: {heroHpPct > 40 ? 'SIAP' : 'KRITIS'}</span>
-              {shieldActive && <span className="text-sky-300 font-bold">Perisai Aktif</span>}
+          <div className="w-56 sm:w-72 bg-slate-950/90 border border-slate-700 rounded-xl p-2.5 flex items-center gap-2.5">
+            <HeroPortraitSvg
+              heroId={currentHeroDef.visualId || currentHeroDef.id}
+              className="w-10 h-10 sm:w-11 sm:h-11 shrink-0"
+            />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-1 text-xs font-bold mb-1">
+                <span className="text-sky-300 truncate">
+                  {mode === 'local_team' && teamConfig
+                    ? `Giliran ${currentTeam === 'A' ? teamConfig.teamAName : teamConfig.teamBName}`
+                    : `${currentHeroDef.name} (${currentHeroDef.archetype})`}
+                </span>
+                <span className="font-mono tabular-nums text-slate-200 shrink-0">
+                  {displayedHeroHp}/{displayedHeroMax}
+                </span>
+              </div>
+              <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-200 ${
+                    heroHpPct > 40 ? 'bg-emerald-500' : 'bg-rose-500'
+                  }`}
+                  style={{ width: `${heroHpPct}%` }}
+                />
+              </div>
+              <div className="mt-1 flex items-center justify-between text-[11px] text-slate-300">
+                <span>Status: {heroHpPct > 40 ? 'SIAP' : 'KRITIS'}</span>
+                {shieldActive && <span className="text-sky-300 font-bold">Perisai Aktif</span>}
+              </div>
             </div>
           </div>
 
           {/* Monster HP */}
-          <div className="w-48 sm:w-64 bg-slate-950/90 border border-slate-700 rounded-xl p-2.5 text-right">
-            <div className="flex items-center justify-between text-xs font-bold mb-1">
-              <span className="font-mono tabular-nums text-slate-200">
-                HP: {monsterHp}/{monsterMaxHp}
-              </span>
-              <span className="text-rose-300 truncate">{monster.name}</span>
+          <div className="w-56 sm:w-72 bg-slate-950/90 border border-slate-700 rounded-xl p-2.5 flex items-center gap-2.5 text-right">
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center justify-between gap-1 text-xs font-bold mb-1">
+                <span className="font-mono tabular-nums text-slate-200 shrink-0">
+                  {monsterHp}/{monsterMaxHp}
+                </span>
+                <span className="text-rose-300 truncate">{monster.name}</span>
+              </div>
+              <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-rose-500 transition-all duration-200 ml-auto"
+                  style={{ width: `${monsterHpPct}%` }}
+                />
+              </div>
+              <div className="mt-1 text-[11px] text-slate-300 truncate">
+                {monster.tier === 'boss' ? 'Bos Wilayah' : 'Monster'} · ATK {monster.attackPower}
+              </div>
             </div>
-            <div className="w-full h-2.5 bg-slate-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-rose-500 transition-all duration-200 ml-auto"
-                style={{ width: `${monsterHpPct}%` }}
-              />
-            </div>
-            <div className="mt-1 text-[11px] text-slate-300">
-              {monster.tier === 'boss' ? 'Ancaman Bos Wilayah' : 'Monster Penjaga'} · ATK {monster.attackPower}
-            </div>
+            <MonsterBadgeSvg
+              archetype={monster.archetype}
+              className="w-10 h-10 sm:w-11 sm:h-11 shrink-0"
+            />
           </div>
         </div>
       </div>
@@ -829,7 +793,13 @@ export const BattleArenaScreen: React.FC<BattleArenaScreenProps> = ({
                   {effectiveIsChallenge && (
                     <>
                       {' · '}
-                      <strong className="text-rose-300">Tantangan Akhir (HOTS)</strong>
+                      <strong className="text-rose-300">Tantangan Akhir (Sedang &amp; Sulit)</strong>
+                    </>
+                  )}
+                  {cycleRestartedNotice && (
+                    <>
+                      {' · '}
+                      <strong className="text-sky-300">Semua soal wilayah telah selesai · Mengulang dari soal ke-1</strong>
                     </>
                   )}
                 </span>

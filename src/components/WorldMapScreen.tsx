@@ -20,6 +20,11 @@ import {
   PlayerProfile,
   Question,
 } from '../types/game';
+import {
+  formatDifficultyLabel,
+  getLevelPoolProgress,
+  isFinalChallengeLevel,
+} from '../utils/questionPool';
 import { HeroPortraitSvg, MonsterBadgeSvg } from './CharacterSvg';
 
 interface WorldMapScreenProps {
@@ -120,16 +125,8 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
     return false;
   };
 
-  const countMatchingQuestions = (level: LevelDef): number => {
-    return questions.filter((q) => {
-      const topicOk = level.topicFilter === 'ALL' || q.topic.toLowerCase() === level.topicFilter.toLowerCase();
-      const indOk =
-        !level.indicatorFilter ||
-        q.indicator.toLowerCase().includes(level.indicatorFilter.toLowerCase());
-      const diffOk = level.difficulty === 'campuran' || q.difficulty === level.difficulty;
-      return topicOk && indOk && diffOk;
-    }).length;
-  };
+  const getQuestionProgress = (area: AreaDef, level: LevelDef) =>
+    getLevelPoolProgress(questions, area, level);
 
   const handleSelectPin = (areaId: string) => {
     setSelectedAreaId(areaId);
@@ -332,11 +329,9 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                     (item) => !profile.completedLevels[item.id]
                   );
                   const isNextMission = levelUnlocked && firstUncompletedIdx === idx;
-                  const availableQ = countMatchingQuestions(lvl);
-                  const topicOnlyQ = questions.filter(
-                    (q) => lvl.topicFilter === 'ALL' || q.topic.toLowerCase() === lvl.topicFilter.toLowerCase()
-                  ).length;
-                  const usableQ = Math.max(availableQ, topicOnlyQ);
+                  const isChallengeLvl = isFinalChallengeLevel(selectedArea, lvl);
+                  const poolProgress = getQuestionProgress(selectedArea, lvl);
+                  const usableQ = poolProgress.totalEligible;
                   const insufficient = usableQ === 0;
                   const canEnter = levelUnlocked && !insufficient;
 
@@ -357,10 +352,8 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                           <div>
                             <div className="text-xs text-slate-400">
                               {monster.tier === 'boss' ? 'Bos Wilayah' : 'Monster Penjaga'} ·{' '}
-                              <span className="capitalize">
-                                {selectedArea.id === 'dimensi_tantangan' || lvl.id === 'dimensi_lv1'
-                                  ? 'Sulit (HOTS Tantangan Akhir)'
-                                  : lvl.difficulty}
+                              <span>
+                                {formatDifficultyLabel(lvl.difficulty, isChallengeLvl)}
                               </span>
                               {isNextMission && (
                                 <span className="text-emerald-400 font-semibold"> · Misi Berikutnya</span>
@@ -391,6 +384,14 @@ export const WorldMapScreen: React.FC<WorldMapScreenProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400 tabular-nums">
+                        <span>
+                          {poolProgress.usedCount === 0
+                            ? `${usableQ} soal siap`
+                            : poolProgress.remainingCount > 0
+                            ? `${poolProgress.remainingCount}/${usableQ} soal belum dikerjakan`
+                            : `Semua ${usableQ} soal selesai · Ulang dari soal ke-1`}
+                        </span>
+                        <span>·</span>
                         <span>Soal sampai HP Monster 0</span>
                         <span>·</span>
                         <span>+{lvl.rewardXp} XP</span>

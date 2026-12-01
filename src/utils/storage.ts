@@ -16,6 +16,7 @@ import {
   PlayerProfile,
   Question,
 } from '../types/game';
+import { clearUsedQuestionIds } from './questionPool';
 
 const KEYS = {
   QUESTIONS: 'bok_mma_questions_v1',
@@ -32,6 +33,9 @@ const MIGRATION_KEYS = {
   DIMENSI_DIFF_V1: 'bok_mma_dimensi_diff_migrated_v1',
   SMA_X_BANK_V1: 'bok_mma_sma_x_bank_v1',
   SMA_X_AREAS_V1: 'bok_mma_sma_x_areas_v1',
+  MONSTER_DEFAULT_NAMES_V1: 'bok_mma_monster_default_names_v1',
+  AREA_LION_LEVEL_NAME_V1: 'bok_mma_area_lion_level_name_v1',
+  DIMENSI_SEDANG_SULIT_V1: 'bok_mma_dimensi_sedang_sulit_v1',
 };
 
 function safeRead<T>(key: string, fallback: T): T {
@@ -102,6 +106,71 @@ export function loadAreas(): AreaDef[] {
         safeWrite(KEYS.AREAS, normalized);
         return normalized;
       }
+      if (localStorage.getItem(MIGRATION_KEYS.AREA_LION_LEVEL_NAME_V1) !== '1') {
+        localStorage.setItem(MIGRATION_KEYS.AREA_LION_LEVEL_NAME_V1, '1');
+        let changed = false;
+        const renamed = normalizeAreas(saved).map((area) => ({
+          ...area,
+          levels: area.levels.map((lvl) => {
+            if (lvl.id === 'hutan_lv2' && lvl.name === 'Takhta Raja Slime Logaritma') {
+              changed = true;
+              return { ...lvl, name: 'Takhta Raja Singa Aljabar' };
+            }
+            return lvl;
+          }),
+        }));
+        if (changed) {
+          safeWrite(KEYS.AREAS, renamed);
+          saved.splice(0, saved.length, ...renamed);
+        }
+      }
+      if (localStorage.getItem(MIGRATION_KEYS.DIMENSI_SEDANG_SULIT_V1) !== '1') {
+        localStorage.setItem(MIGRATION_KEYS.DIMENSI_SEDANG_SULIT_V1, '1');
+        const defaultDimensi = DEFAULT_AREAS.find((d) => d.id === 'dimensi_tantangan');
+        let changed = false;
+        const upgradedDimensi = normalizeAreas(saved).map((area) => {
+          const isDimensi =
+            area.id === 'dimensi_tantangan' ||
+            area.levels.some((l) => l.id === 'dimensi_lv1' || l.monsterId === 'raja_matematika');
+          if (!isDimensi) return area;
+          const nextLevels = area.levels.map((lvl) => {
+            if (lvl.id === 'dimensi_lv1' || lvl.monsterId === 'raja_matematika') {
+              if (lvl.difficulty !== 'sedang_sulit' || lvl.topicFilter !== 'ALL') {
+                changed = true;
+                return {
+                  ...lvl,
+                  difficulty: 'sedang_sulit' as const,
+                  topicFilter: 'ALL',
+                };
+              }
+            }
+            return lvl;
+          });
+          const nextDesc =
+            defaultDimensi &&
+            area.description ===
+              'Uji ketangguhan penuh menghadapi soal HOTS SMA/SMK Kelas X lintas topik melawan sang Raja Matematika.'
+              ? defaultDimensi.description
+              : area.description;
+          const nextGrade =
+            defaultDimensi && area.gradeRecommendation === 'SMA/SMK Kelas X (HOTS)'
+              ? defaultDimensi.gradeRecommendation
+              : area.gradeRecommendation;
+          if (nextDesc !== area.description || nextGrade !== area.gradeRecommendation) {
+            changed = true;
+          }
+          return {
+            ...area,
+            description: nextDesc,
+            gradeRecommendation: nextGrade,
+            levels: nextLevels,
+          };
+        });
+        if (changed) {
+          safeWrite(KEYS.AREAS, upgradedDimensi);
+          return upgradedDimensi;
+        }
+      }
     } catch {
       // Ignore storage migration errors
     }
@@ -144,6 +213,25 @@ export function loadMonsters(): Record<string, MonsterDef> {
       merged[key] = custom;
     }
   });
+  try {
+    if (localStorage.getItem(MIGRATION_KEYS.MONSTER_DEFAULT_NAMES_V1) !== '1') {
+      localStorage.setItem(MIGRATION_KEYS.MONSTER_DEFAULT_NAMES_V1, '1');
+      let changed = false;
+      if (merged.slime_angka && merged.slime_angka.name === 'Slime Angka') {
+        merged.slime_angka = { ...merged.slime_angka, name: MONSTERS.slime_angka.name };
+        changed = true;
+      }
+      if (merged.raja_slime && merged.raja_slime.name === 'Raja Slime') {
+        merged.raja_slime = { ...merged.raja_slime, name: MONSTERS.raja_slime.name };
+        changed = true;
+      }
+      if (changed) {
+        safeWrite(KEYS.MONSTERS, merged);
+      }
+    }
+  } catch {
+    // Ignore storage migration errors
+  }
   return merged;
 }
 
@@ -188,4 +276,5 @@ export function saveAttempts(attempts: AttemptRecord[]): void {
 export function resetAllLocalData(): void {
   Object.values(KEYS).forEach((k) => localStorage.removeItem(k));
   Object.values(MIGRATION_KEYS).forEach((k) => localStorage.removeItem(k));
+  clearUsedQuestionIds();
 }

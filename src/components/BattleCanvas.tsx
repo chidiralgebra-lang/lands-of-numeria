@@ -6,8 +6,12 @@ import React, {
   useState,
 } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { AttackStyle, HeroDef, MonsterDef } from '../types/game';
+import {
+  acquireBattleRenderer,
+  markBattleRendererWarm,
+  releaseBattleRenderer,
+} from '../utils/battleRendererPool';
 import {
   BattleBiomeId,
   BattleEnvironmentHandle,
@@ -20,7 +24,6 @@ import {
   buildMonster3D,
   CharacterRig3D,
   createProjectile3D,
-  detectSoftwareWebGL,
   detectWebGLSupport,
   disposeObject3D,
   updateCharacterRigAnimation,
@@ -152,8 +155,12 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
     const stageRef = useRef<HTMLDivElement | null>(null);
     const webglMountRef = useRef<HTMLDivElement | null>(null);
     const floatSlotRefs = useRef<(HTMLDivElement | null)[]>([]);
+    const builtHeroKeyRef = useRef<string>('');
+    const builtMonsterKeyRef = useRef<string>('');
 
     const biomeId: BattleBiomeId = resolveBattleBiome(areaId, bgImage);
+    const currentHeroKey = `${hero.id}|${hero.visualId || ''}|${hero.archetype}|${hero.primaryColor}|${hero.secondaryColor}|${hero.accentColor}|${equippedAccessory || ''}`;
+    const currentMonsterKey = `${monster.id}|${monster.archetype}|${monster.tier}|${monster.primaryColor}|${monster.accentColor}`;
 
     // Live prop refs read inside animation loop
     const biomeRef = useRef<BattleBiomeId>(biomeId);
@@ -727,9 +734,7 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
       const mount = webglMountRef.current;
       if (!mount) return;
 
-      const isSoftwareGl = detectSoftwareWebGL();
       const sim = simRef.current;
-      sim.isSoftwareGl = isSoftwareGl;
 
       const scene = new THREE.Scene();
       sim.scene = scene;
@@ -766,39 +771,20 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
       camera.position.copy(sim.camCurPos);
       camera.lookAt(sim.camCurLook);
 
-      let renderer: THREE.WebGLRenderer;
-      try {
-        renderer = new THREE.WebGLRenderer({
-          alpha: false,
-          antialias: !isSoftwareGl,
-          powerPreference: 'high-performance',
-        });
-      } catch {
+      // Acquire pooled warm WebGLRenderer + cached RoomEnvironment PMREM (zero cold-start delay!)
+      const pooled = acquireBattleRenderer(width, height);
+      if (!pooled) {
         setUseFallback2D(true);
         return;
       }
-
-      renderer.outputColorSpace = THREE.SRGBColorSpace;
-      renderer.toneMapping = THREE.ACESFilmicToneMapping;
-      renderer.toneMappingExposure = 1.12;
-      renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-      renderer.setSize(width, height);
-      renderer.shadowMap.enabled = !isSoftwareGl;
-      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      renderer.domElement.style.display = 'block';
-      renderer.domElement.style.width = '100%';
-      renderer.domElement.style.height = '100%';
+      const { renderer, envTexture, isSoftwareGl, maxAnisotropy } = pooled;
+      sim.isSoftwareGl = isSoftwareGl;
       sim.renderer = renderer;
-      sim.maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      sim.maxAnisotropy = maxAnisotropy;
       mount.appendChild(renderer.domElement);
+      scene.environment = envTexture;
 
-      // Studio PBR Environment Reflections via RoomEnvironment (PMREM)
-      const pmrem = new THREE.PMREMGenerator(renderer);
-      const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-      scene.environment = envTarget.texture;
-      pmrem.dispose();
-
-      // Build Initial 3D Biome Environment (terrain, pedestals, props, lights, fog, particles)
+      // Build Initial 3D Biome Environment (cached procedural textures per biome)
       sim.env = buildBattleEnvironment3D(scene, biomeRef.current, {
         isSoftwareGl,
         maxAnisotropy: sim.maxAnisotropy,
@@ -808,20 +794,25 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
         monsterBaseZ: MONSTER_BASE_Z,
       });
 
-      // Build Initial 3D Hero (left-foreground) & Monster (right-midground) on y = 0
-      const heroRig = buildHero3D(heroRef.current, accessoryRef.current);
-      heroRig.root.position.set(-sim.baseSpreadX - 1.15, 0, HERO_BASE_Z);
+      // Build Initial 3D Hero & Monster directly on their battle pedestals for instant frame-1 presence
+      const initialHero = heroRef.current;
+      const initialAcc = accessoryRef.current;
+      const heroRig = buildHero3D(initialHero, initialAcc);
+      heroRig.root.position.set(-sim.baseSpreadX, 0, HERO_BASE_Z);
       heroRig.root.rotation.y = HERO_ROT_Y;
       scene.add(heroRig.root);
       sim.heroRig = heroRig;
-      sim.heroEntryX = -1.15;
+      sim.heroEntryX = 0;
+      builtHeroKeyRef.current = `${initialHero.id}|${initialHero.visualId || ''}|${initialHero.archetype}|${initialHero.primaryColor}|${initialHero.secondaryColor}|${initialHero.accentColor}|${initialAcc || ''}`;
 
-      const monsterRig = buildMonster3D(monsterRef.current);
-      monsterRig.root.position.set(sim.baseSpreadX + 1.15, 0, MONSTER_BASE_Z);
+      const initialMonster = monsterRef.current;
+      const monsterRig = buildMonster3D(initialMonster);
+      monsterRig.root.position.set(sim.baseSpreadX, 0, MONSTER_BASE_Z);
       monsterRig.root.rotation.y = MONSTER_ROT_Y;
       scene.add(monsterRig.root);
       sim.monsterRig = monsterRig;
-      sim.monsterEntryX = 1.15;
+      sim.monsterEntryX = 0;
+      builtMonsterKeyRef.current = `${initialMonster.id}|${initialMonster.archetype}|${initialMonster.tier}|${initialMonster.primaryColor}|${initialMonster.accentColor}`;
 
       // 3D Instanced Combat Sparks, Projectile Trails & Dissolve Particles (1 draw call)
       const sparkGeo = new THREE.OctahedronGeometry(1, 0);
@@ -837,9 +828,10 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
       scene.add(sparkMesh);
       sim.sparkMesh = sparkMesh;
 
-      // Pre-warm shaders on hardware GPUs
-      if (!isSoftwareGl) {
+      // Only pre-warm shaders if the pooled WebGL context has not compiled them yet
+      if (!isSoftwareGl && !pooled.isWarm) {
         renderer.compile(scene, camera);
+        markBattleRendererWarm();
       }
 
       // Context Lost / Restored Handling
@@ -1209,7 +1201,7 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
         const w = Math.max(240, mount.clientWidth);
         const h = Math.max(160, mount.clientHeight);
         updateResponsiveFraming(w, h);
-        renderer.setSize(w, h);
+        renderer.setSize(w, h, false);
       });
       ro.observe(mount);
 
@@ -1239,12 +1231,11 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
         }
         sparkGeo.dispose();
         sparkMat.dispose();
-        envTarget.dispose();
-        renderer.dispose();
+        // Detach canvas without destroying pooled WebGLRenderer / shaders / PMREM for instant next battle!
+        releaseBattleRenderer(mount);
+        builtHeroKeyRef.current = '';
+        builtMonsterKeyRef.current = '';
 
-        if (renderer.domElement.parentNode === mount) {
-          mount.removeChild(renderer.domElement);
-        }
         sim.scene = null;
         sim.camera = null;
         sim.renderer = null;
@@ -1272,56 +1263,45 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
       });
     }, [useFallback2D, biomeId]);
 
-    // Hot-swap 3D Hero rig when hero selection, team turn, accessory, or teacher custom colors change
+    // Hot-swap 3D Hero rig ONLY when hero/accessory/colors actually change after initial mount
     useEffect(() => {
       if (useFallback2D) return;
       const sim = simRef.current;
       if (!sim.scene) return;
+      if (builtHeroKeyRef.current === currentHeroKey && sim.heroRig) return;
 
       if (sim.heroRig) {
         sim.scene.remove(sim.heroRig.root);
         sim.heroRig.dispose();
       }
       const nextHero = buildHero3D(hero, equippedAccessory);
-      nextHero.root.position.set(-sim.baseSpreadX - 0.75, 0, HERO_BASE_Z);
+      nextHero.root.position.set(-sim.baseSpreadX - 0.55, 0, HERO_BASE_Z);
       nextHero.root.rotation.y = HERO_ROT_Y;
       sim.scene.add(nextHero.root);
       sim.heroRig = nextHero;
-      sim.heroEntryX = -0.75;
-    }, [
-      useFallback2D,
-      hero.id,
-      hero.archetype,
-      hero.primaryColor,
-      hero.secondaryColor,
-      hero.accentColor,
-      equippedAccessory,
-    ]);
+      sim.heroEntryX = -0.55;
+      builtHeroKeyRef.current = currentHeroKey;
+    }, [useFallback2D, currentHeroKey]);
 
-    // Hot-swap 3D Monster rig when monster or teacher custom monster colors change
+    // Hot-swap 3D Monster rig ONLY when monster/colors actually change after initial mount
     useEffect(() => {
       if (useFallback2D) return;
       const sim = simRef.current;
       if (!sim.scene) return;
+      if (builtMonsterKeyRef.current === currentMonsterKey && sim.monsterRig) return;
 
       if (sim.monsterRig) {
         sim.scene.remove(sim.monsterRig.root);
         sim.monsterRig.dispose();
       }
       const nextMonster = buildMonster3D(monster);
-      nextMonster.root.position.set(sim.baseSpreadX + 0.75, 0, MONSTER_BASE_Z);
+      nextMonster.root.position.set(sim.baseSpreadX + 0.55, 0, MONSTER_BASE_Z);
       nextMonster.root.rotation.y = MONSTER_ROT_Y;
       sim.scene.add(nextMonster.root);
       sim.monsterRig = nextMonster;
-      sim.monsterEntryX = 0.75;
-    }, [
-      useFallback2D,
-      monster.id,
-      monster.archetype,
-      monster.tier,
-      monster.primaryColor,
-      monster.accentColor,
-    ]);
+      sim.monsterEntryX = 0.55;
+      builtMonsterKeyRef.current = currentMonsterKey;
+    }, [useFallback2D, currentMonsterKey]);
 
     const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
       if (reducedMotionRef.current || useFallbackRef.current) return;
@@ -1349,20 +1329,21 @@ export const BattleCanvas = forwardRef<BattleCanvasHandle, BattleCanvasProps>(
         className="relative w-full h-full overflow-hidden select-none"
         style={{ background: fallbackGradient }}
       >
+        {/* Instant backdrop layer behind WebGL canvas so zero blank frames ever appear */}
+        {!bgLoadError && bgImage && (
+          <img
+            src={bgImage}
+            alt=""
+            aria-hidden="true"
+            onError={() => setBgLoadError(true)}
+            className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
+          />
+        )}
         {/* Unified Full 3D WebGL Battle Scene OR Automatic 2D Fallback when WebGL is unavailable */}
         {!useFallback2D ? (
           <div ref={webglMountRef} className="absolute inset-0 z-10" />
         ) : (
           <>
-            {!bgLoadError && bgImage && (
-              <img
-                src={bgImage}
-                alt=""
-                aria-hidden="true"
-                onError={() => setBgLoadError(true)}
-                className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
-              />
-            )}
             <div
               aria-hidden="true"
               className="absolute inset-0 pointer-events-none"

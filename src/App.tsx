@@ -16,6 +16,8 @@ import {
   ScreenState,
 } from './types/game';
 import { soundEngine } from './utils/audioEngine';
+import { prewarmBattleRenderer } from './utils/battleRendererPool';
+import { clearUsedQuestionIds } from './utils/questionPool';
 import {
   loadAreas,
   loadAttempts,
@@ -87,6 +89,9 @@ function getNextProgressionTarget(
 
 function isFinalChallengeBattle(areas: AreaDef[], areaId: string, levelId: string): boolean {
   if (areaId === 'dimensi_tantangan' || levelId === 'dimensi_lv1') return true;
+  const matchedArea = areas.find((a) => a.id === areaId);
+  const matchedLevel = matchedArea?.levels.find((l) => l.id === levelId);
+  if (matchedLevel?.monsterId === 'raja_matematika') return true;
   const sorted = [...areas].sort((a, b) => a.order - b.order);
   const finalArea = sorted[sorted.length - 1];
   if (!finalArea || finalArea.id !== areaId) return false;
@@ -161,12 +166,19 @@ export default function App() {
   >('checking');
   const [configSyncError, setConfigSyncError] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
-  const [attemptsLoading, setAttemptsLoading] = useState(false);
 
   const teacherDirtyRef = useRef(false);
+  const attemptsSyncInFlightRef = useRef(false);
   const syncTimerRef = useRef<number | null>(null);
   const latestConfigRef = useRef({ questions, areas, heroes, monsters, settings });
   latestConfigRef.current = { questions, areas, heroes, monsters, settings };
+
+  // Pre-warm the shared 3D Battle WebGL context + RoomEnvironment PMREM while on menu/map
+  useEffect(() => {
+    if (screen === 'TITLE_MENU' || screen === 'PLAYER_SETUP' || screen === 'WORLD_MAP') {
+      prewarmBattleRenderer();
+    }
+  }, [screen]);
 
   const applyServerConfig = useCallback(async () => {
     if (teacherDirtyRef.current) return;
@@ -204,28 +216,51 @@ export default function App() {
   }, []);
 
   const refreshServerAttempts = useCallback(async () => {
-    setAttemptsLoading(true);
+    if (attemptsSyncInFlightRef.current) return;
+    attemptsSyncInFlightRef.current = true;
     try {
       await flushPendingAttempts();
       const serverList = await fetchSiteAttempts();
-      if (!serverList) return;
+      const localList = loadAttempts();
       const pendingIds = getPendingAttemptIds();
+
       setAttempts((prevLocal) => {
         const map = new Map<string, AttemptRecord>();
-        serverList.forEach((a) => map.set(a.id, a));
-        prevLocal.forEach((a) => {
-          if (pendingIds.has(a.id) && !map.has(a.id)) {
-            map.set(a.id, a);
-          }
-        });
-        return Array.from(map.values()).sort((a, b) => {
+        if (serverList) {
+          serverList.forEach((a) => map.set(a.id, a));
+          prevLocal.forEach((a) => {
+            if (pendingIds.has(a.id) && !map.has(a.id)) {
+              map.set(a.id, a);
+            }
+          });
+          localList.forEach((a) => {
+            if (pendingIds.has(a.id) && !map.has(a.id)) {
+              map.set(a.id, a);
+            }
+          });
+        } else {
+          // Offline / local-only fallback: still reflect cross-tab localStorage updates silently
+          prevLocal.forEach((a) => map.set(a.id, a));
+          localList.forEach((a) => map.set(a.id, a));
+        }
+
+        const nextSorted = Array.from(map.values()).sort((a, b) => {
           const ta = Date.parse(a.dateIso || '') || 0;
           const tb = Date.parse(b.dateIso || '') || 0;
           return tb - ta;
         });
+
+        // Skip React re-render entirely when attempt data has not changed
+        if (
+          nextSorted.length === prevLocal.length &&
+          JSON.stringify(nextSorted) === JSON.stringify(prevLocal)
+        ) {
+          return prevLocal;
+        }
+        return nextSorted;
       });
     } finally {
-      setAttemptsLoading(false);
+      attemptsSyncInFlightRef.current = false;
     }
   }, []);
 
@@ -581,6 +616,7 @@ export default function App() {
     setMapTransitionFromAreaId(null);
     void clearSiteAttemptsOnServer();
     if (alsoResetProfile) {
+      clearUsedQuestionIds();
       setProfile(DEFAULT_PROFILE);
       const sorted = [...areas].sort((a, b) => a.order - b.order);
       setFocusedAreaId(sorted[0]?.id || '');
@@ -655,6 +691,7 @@ export default function App() {
           onContinueSolo={() => {
             soundEngine.playMenuClick();
             if (isNewAdventureSetup) {
+              clearUsedQuestionIds();
               const sorted = [...areas].sort((a, b) => a.order - b.order);
               setFocusedAreaId(sorted[0]?.id || 'hutan_bilangan');
               setMapTransitionFromAreaId(null);
@@ -841,13 +878,10 @@ export default function App() {
           configSyncStatus={configSyncStatus}
           configSyncError={configSyncError}
           lastSyncedAt={lastSyncedAt}
-          attemptsLoading={attemptsLoading}
           onPublishConfigNow={() => {
             void publishTeacherConfigNow();
           }}
-          onRefreshAttempts={() => {
-            void refreshServerAttempts();
-          }}
+          onRefreshAttempts={refreshServerAttempts}
           onUpdateQuestions={(next) => {
             setQuestions(next);
             scheduleTeacherPublish({ questions: next });

@@ -11,6 +11,7 @@ export type ScreenState =
 
 export type QuestionType = 'pilihan_ganda' | 'benar_salah' | 'isian' | 'uraian';
 export type Difficulty = 'mudah' | 'sedang' | 'sulit';
+export type LevelDifficulty = Difficulty | 'sedang_sulit' | 'campuran';
 export type VerificationStatus =
   | 'tervalidasi_guru'
   | 'tervalidasi_otomatis'
@@ -105,7 +106,7 @@ export interface LevelDef {
   name: string;
   monsterId: string;
   questionCount: number;
-  difficulty: Difficulty | 'campuran';
+  difficulty: LevelDifficulty;
   topicFilter: string;
   indicatorFilter?: string;
   rewardXp: number;
@@ -230,7 +231,7 @@ export interface LocalTeamConfig {
   areaId: string;
   topicFilter: string;
   questionCountPerTeam: number;
-  difficulty: Difficulty | 'campuran';
+  difficulty: LevelDifficulty;
 }
 
 export interface OnlineRoomSummary {
@@ -238,7 +239,7 @@ export interface OnlineRoomSummary {
   title: string;
   areaName: string;
   topicFilter: string;
-  difficulty: Difficulty | 'campuran';
+  difficulty: LevelDifficulty;
   questionCount: number;
   durationPerQuestionSec: number;
   allowHints: boolean;

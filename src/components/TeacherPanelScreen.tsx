@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -29,12 +29,22 @@ import {
   GameSettings,
   HeroDef,
   HeroId,
+  LevelDifficulty,
   MonsterDef,
   OnlineRoomSummary,
   Question,
   QuestionType,
 } from '../types/game';
 import { generateCsvTemplate, parseQuestionsFromCsv } from '../utils/mathEvaluator';
+import {
+  buildNonRepeatingQuestionDeck,
+  formatDifficultyLabel,
+  getAreaQuestionBreakdown,
+  isAllTopicFilter,
+  isFinalChallengeArea,
+  isFinalChallengeLevel,
+  markQuestionIdsUsed,
+} from '../utils/questionPool';
 import { getApiUrl } from '../utils/api';
 import { HeroMonsterEditorTab } from './HeroMonsterEditorTab';
 import { PrintableReportSheet } from './PrintableReportSheet';
@@ -56,7 +66,6 @@ interface TeacherPanelScreenProps {
   configSyncStatus?: 'checking' | 'synced' | 'syncing' | 'unsynced' | 'error';
   configSyncError?: string;
   lastSyncedAt?: string | null;
-  attemptsLoading?: boolean;
   onPublishConfigNow?: () => void;
   onRefreshAttempts?: () => void;
   onUpdateQuestions: (next: Question[]) => void;
@@ -86,7 +95,6 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
   configSyncStatus = 'unsynced',
   configSyncError = '',
   lastSyncedAt = null,
-  attemptsLoading = false,
   onPublishConfigNow,
   onRefreshAttempts,
   onUpdateQuestions,
@@ -173,7 +181,7 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
   const uniqueTopics = useMemo(() => {
     const set = new Set(questions.map((q) => q.topic));
     areas.forEach((a) => {
-      if (a.mathTopic !== 'Campuran & Pengayaan' && a.mathTopic !== 'Campuran & Pengayaan HOTS') {
+      if (!isAllTopicFilter(a.mathTopic)) {
         set.add(a.mathTopic);
       }
     });
@@ -396,12 +404,20 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
     const cleanName = editingArea.name.trim();
     const cleanTopic = editingArea.mathTopic.trim();
 
+    const isFinalArea = isFinalChallengeArea(editingArea, areas);
     const updatedLevels = editingArea.levels.map((lvl) => {
+      if (isFinalArea && (lvl.id === 'dimensi_lv1' || lvl.monsterId === 'raja_matematika')) {
+        return {
+          ...lvl,
+          topicFilter: 'ALL',
+          difficulty: lvl.difficulty === 'mudah' ? ('sedang_sulit' as const) : lvl.difficulty,
+        };
+      }
       if (
         syncLevelTopics &&
+        lvl.topicFilter !== 'ALL' &&
         (lvl.topicFilter === editAreaOldTopic || lvl.topicFilter === '') &&
-        cleanTopic !== 'Campuran & Pengayaan' &&
-        cleanTopic !== 'Campuran & Pengayaan HOTS'
+        !isAllTopicFilter(cleanTopic)
       ) {
         return { ...lvl, topicFilter: cleanTopic };
       }
@@ -443,14 +459,37 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
     }
   };
 
+  const onRefreshAttemptsRef = useRef(onRefreshAttempts);
+  onRefreshAttemptsRef.current = onRefreshAttempts;
+
   useEffect(() => {
-    if (!unlocked || tab !== 'laporan' || !onRefreshAttempts) return;
-    onRefreshAttempts();
-    const poll = window.setInterval(() => {
-      onRefreshAttempts();
-    }, 8000);
-    return () => window.clearInterval(poll);
-  }, [unlocked, tab, onRefreshAttempts]);
+    if (!unlocked || tab !== 'laporan') return;
+    const syncNow = () => {
+      if (document.visibilityState === 'hidden') return;
+      onRefreshAttemptsRef.current?.();
+    };
+    syncNow();
+    const poll = window.setInterval(syncNow, 3000);
+    const onFocusOrVisible = () => {
+      if (document.visibilityState !== 'hidden') {
+        onRefreshAttemptsRef.current?.();
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'bok_mma_attempts_v1') {
+        onRefreshAttemptsRef.current?.();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.clearInterval(poll);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [unlocked, tab]);
 
   useEffect(() => {
     if (!activeRoom || tab !== 'kelas' || activeRoom.status === 'ENDED') return;
@@ -469,11 +508,15 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
   }, [activeRoom?.code, activeRoom?.status, tab]);
 
   const handleCreateOnlineRoom = async () => {
-    const pool = questions.filter((q) => roomTopic === 'ALL' || q.topic === roomTopic);
-    if (pool.length === 0) {
+    const rawPool = questions.filter((q) => roomTopic === 'ALL' || q.topic === roomTopic);
+    if (rawPool.length === 0) {
       setRoomError('Tidak ada soal pada topik yang dipilih.');
       return;
     }
+    const onlineScopeId = `online_room_${roomTopic.toLowerCase()}`;
+    const orderedDeck = buildNonRepeatingQuestionDeck(rawPool, [], onlineScopeId).deck;
+    const selectedCount = Math.min(roomQCount, orderedDeck.length);
+    const pool = orderedDeck;
     setRoomLoading(true);
     setRoomError('');
     try {
@@ -485,7 +528,7 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
           areaName: roomTopic === 'ALL' ? 'Semua Topik' : roomTopic,
           topicFilter: roomTopic,
           difficulty: 'campuran',
-          questionCount: Math.min(roomQCount, pool.length),
+          questionCount: selectedCount,
           durationPerQuestionSec: settings.secondsPerQuestion,
           allowHints: settings.allowHints,
           showPublicLeaderboard: settings.showPublicLeaderboard,
@@ -494,7 +537,13 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
       });
       const data = await parseApiJson<OnlineRoomSummary>(res);
       if (!res.ok) setRoomError(data.error || 'Gagal membuat sesi kelas.');
-      else setActiveRoom(data);
+      else {
+        markQuestionIdsUsed(
+          pool.slice(0, selectedCount).map((q) => q.id),
+          onlineScopeId
+        );
+        setActiveRoom(data);
+      }
     } catch (err) {
       setRoomError(
         err instanceof Error ? err.message : 'Server tidak merespons saat membuat ruang kelas.'
@@ -1047,14 +1096,17 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
               </div>
             </form>
 
+            <div className="p-3.5 rounded-xl bg-slate-900 border border-sky-500/30 text-xs text-sky-200">
+              <strong>Rotasi Soal Tanpa Pengulangan (Semua Wilayah):</strong> Di setiap wilayah, sistem
+              otomatis melacak soal yang sudah dikerjakan agar tidak muncul kembali dan selalu menggantinya
+              dengan soal lain yang belum digunakan. Soal baru akan kembali berurutan dari soal pertama
+              setelah seluruh soal di wilayah tersebut habis dikerjakan.
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {areas.map((area) => {
-                const count = questions.filter(
-                  (q) =>
-                    area.mathTopic === 'Campuran & Pengayaan' ||
-                    area.mathTopic === 'Campuran & Pengayaan HOTS' ||
-                    q.topic.toLowerCase() === area.mathTopic.toLowerCase()
-                ).length;
+                const breakdown = getAreaQuestionBreakdown(questions, area, areas);
+                const count = breakdown.total;
 
                 return (
                   <div key={area.id} className="p-4 rounded-xl bg-slate-900 border border-slate-800 space-y-3">
@@ -1064,7 +1116,12 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
                           Urutan #{area.order} · {area.gradeRecommendation}
                         </div>
                         <h3 className="font-bold text-base text-white">{area.name}</h3>
-                        <p className="text-xs text-amber-300">Topik: {area.mathTopic}</p>
+                        <p className="text-xs text-amber-300">
+                          Topik:{' '}
+                          {breakdown.isFinalChallenge
+                            ? 'Semua Topik Bank Soal (Demo & Tambahan Guru · Sedang & Sulit)'
+                            : area.mathTopic}
+                        </p>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <button
@@ -1107,9 +1164,15 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
                       </div>
                     </div>
 
-                    <div className="text-xs flex items-center justify-between pt-2 border-t border-slate-800">
+                    <div className="text-xs flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-800">
                       <span className="text-slate-300 tabular-nums">
                         Jumlah soal cocok: <strong>{count}</strong>
+                        {breakdown.isFinalChallenge && (
+                          <span className="text-slate-400">
+                            {' '}
+                            ({breakdown.demoCount} demo + {breakdown.teacherCount} soal guru · Sedang/Sulit)
+                          </span>
+                        )}
                       </span>
                       {count < 4 && (
                         <span className="text-amber-300 inline-flex items-center gap-1">
@@ -1119,38 +1182,46 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
                     </div>
 
                     <div className="space-y-1.5">
-                      {area.levels.map((lvl) => (
-                        <div
-                          key={lvl.id}
-                          className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between text-xs"
-                        >
-                          <span className="font-medium text-slate-200">{lvl.name}</span>
-                          <select
-                            value={lvl.monsterId}
-                            onChange={(e) =>
-                              onUpdateAreas(
-                                areas.map((a) =>
-                                  a.id === area.id
-                                    ? {
-                                        ...a,
-                                        levels: a.levels.map((l) =>
-                                          l.id === lvl.id ? { ...l, monsterId: e.target.value } : l
-                                        ),
-                                      }
-                                    : a
-                                )
-                              )
-                            }
-                            className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-amber-300"
+                      {area.levels.map((lvl) => {
+                        const isChallengeLvl = isFinalChallengeLevel(area, lvl);
+                        return (
+                          <div
+                            key={lvl.id}
+                            className="px-3 py-2 rounded-lg bg-slate-950 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs"
                           >
-                            {Object.values(monsters).map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.name} ({m.tier})
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      ))}
+                            <div className="min-w-0">
+                              <div className="font-medium text-slate-200">{lvl.name}</div>
+                              <div className="text-[11px] text-slate-400">
+                                Kesulitan: {formatDifficultyLabel(lvl.difficulty, isChallengeLvl)}
+                              </div>
+                            </div>
+                            <select
+                              value={lvl.monsterId}
+                              onChange={(e) =>
+                                onUpdateAreas(
+                                  areas.map((a) =>
+                                    a.id === area.id
+                                      ? {
+                                          ...a,
+                                          levels: a.levels.map((l) =>
+                                            l.id === lvl.id ? { ...l, monsterId: e.target.value } : l
+                                          ),
+                                        }
+                                      : a
+                                  )
+                                )
+                              }
+                              className="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-amber-300"
+                            >
+                              {Object.values(monsters).map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} ({m.tier})
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 );
@@ -1420,21 +1491,10 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
                   Dashboard Hasil Belajar ({filteredAttempts.length} / {attempts.length} Riwayat Sesi)
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Menampilkan hasil siswa yang bermain melalui menu Mulai Bermain maupun Team Battle Lokal pada link ini.
+                  Menampilkan hasil siswa yang bermain melalui menu Mulai Bermain maupun Team Battle Lokal pada link ini (diperbarui otomatis secara real-time).
                 </p>
               </div>
               <div className="flex flex-wrap gap-2">
-                {onRefreshAttempts && (
-                  <button
-                    type="button"
-                    disabled={attemptsLoading}
-                    onClick={onRefreshAttempts}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/40 disabled:opacity-60 text-sky-200 text-xs font-semibold cursor-pointer"
-                  >
-                    <RefreshCw className={`w-4 h-4 ${attemptsLoading ? 'animate-spin' : ''}`} />
-                    <span>{attemptsLoading ? 'Menyegarkan...' : 'Segarkan Hasil Siswa'}</span>
-                  </button>
-                )}
                 <button
                   type="button"
                   disabled={filteredAttempts.length === 0}
@@ -2114,11 +2174,19 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
 
             {/* Level List Editor inside Area */}
             <div className="space-y-2">
+              {isFinalChallengeArea(editingArea, areas) && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-400/30 text-xs text-amber-200">
+                  Wilayah Final (Raja Matematika) otomatis mengambil <strong>semua soal bank soal</strong>{' '}
+                  (baik soal demo maupun soal baru tambahan guru) dengan tingkat kesulitan{' '}
+                  <strong>Sedang atau Sulit</strong>, tanpa pengulangan hingga seluruh soal habis.
+                </div>
+              )}
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold text-slate-200">Daftar Level di Wilayah Ini</span>
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    const isFinal = isFinalChallengeArea(editingArea, areas);
                     setEditingArea({
                       ...editingArea,
                       levels: [
@@ -2126,89 +2194,123 @@ export const TeacherPanelScreen: React.FC<TeacherPanelScreenProps> = ({
                         {
                           id: `${editingArea.id}-lv-${Date.now()}`,
                           name: `Misi Baru ${editingArea.levels.length + 1}`,
-                          monsterId: 'slime_angka',
-                          questionCount: 4,
-                          difficulty: 'campuran',
-                          topicFilter: editingArea.mathTopic,
+                          monsterId: isFinal ? 'raja_matematika' : 'slime_angka',
+                          questionCount: isFinal ? 6 : 4,
+                          difficulty: isFinal ? 'sedang_sulit' : 'campuran',
+                          topicFilter:
+                            isFinal || isAllTopicFilter(editingArea.mathTopic)
+                              ? 'ALL'
+                              : editingArea.mathTopic,
                           rewardXp: 100,
                           rewardCoins: 40,
                         },
                       ],
-                    })
-                  }
+                    });
+                  }}
                   className="text-xs font-semibold text-amber-300 hover:underline inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Tambah Level</span>
                 </button>
               </div>
-              <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                {editingArea.levels.map((lvl, lIdx) => (
-                  <div
-                    key={lvl.id}
-                    className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
-                  >
-                    <input
-                      type="text"
-                      value={lvl.name}
-                      onChange={(e) =>
-                        setEditingArea({
-                          ...editingArea,
-                          levels: editingArea.levels.map((l, i) =>
-                            i === lIdx ? { ...l, name: e.target.value } : l
-                          ),
-                        })
-                      }
-                      className="sm:col-span-5 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
-                      placeholder="Nama Level"
-                    />
-                    <input
-                      type="text"
-                      value={lvl.topicFilter}
-                      onChange={(e) =>
-                        setEditingArea({
-                          ...editingArea,
-                          levels: editingArea.levels.map((l, i) =>
-                            i === lIdx ? { ...l, topicFilter: e.target.value } : l
-                          ),
-                        })
-                      }
-                      className="sm:col-span-4 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-amber-200"
-                      placeholder="Filter Topik"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={20}
-                      value={lvl.questionCount}
-                      onChange={(e) =>
-                        setEditingArea({
-                          ...editingArea,
-                          levels: editingArea.levels.map((l, i) =>
-                            i === lIdx ? { ...l, questionCount: Number(e.target.value) || 4 } : l
-                          ),
-                        })
-                      }
-                      className="sm:col-span-2 px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
-                      title="Jumlah Soal"
-                    />
-                    {editingArea.levels.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() =>
+              <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
+                {editingArea.levels.map((lvl, lIdx) => {
+                  const isFinalLvl = isFinalChallengeLevel(editingArea, lvl);
+                  return (
+                    <div
+                      key={lvl.id}
+                      className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs"
+                    >
+                      <input
+                        type="text"
+                        value={lvl.name}
+                        onChange={(e) =>
                           setEditingArea({
                             ...editingArea,
-                            levels: editingArea.levels.filter((_, i) => i !== lIdx),
+                            levels: editingArea.levels.map((l, i) =>
+                              i === lIdx ? { ...l, name: e.target.value } : l
+                            ),
                           })
                         }
-                        className="sm:col-span-1 text-rose-400 hover:text-rose-300 flex justify-center cursor-pointer"
-                        title="Hapus level"
+                        className="sm:col-span-4 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-white"
+                        placeholder="Nama Level"
+                      />
+                      <input
+                        type="text"
+                        value={isFinalLvl ? 'ALL' : lvl.topicFilter}
+                        disabled={isFinalLvl}
+                        onChange={(e) =>
+                          setEditingArea({
+                            ...editingArea,
+                            levels: editingArea.levels.map((l, i) =>
+                              i === lIdx ? { ...l, topicFilter: e.target.value } : l
+                            ),
+                          })
+                        }
+                        className="sm:col-span-3 px-2.5 py-1.5 rounded bg-slate-900 border border-slate-700 text-amber-200 disabled:opacity-70"
+                        placeholder="Filter Topik (atau ALL)"
+                        title={
+                          isFinalLvl
+                            ? 'Wilayah Final otomatis memakai semua soal demo & soal tambahan guru (ALL)'
+                            : 'Filter topik soal (isi ALL untuk semua topik)'
+                        }
+                      />
+                      <select
+                        value={isFinalLvl ? 'sedang_sulit' : lvl.difficulty}
+                        disabled={isFinalLvl}
+                        onChange={(e) =>
+                          setEditingArea({
+                            ...editingArea,
+                            levels: editingArea.levels.map((l, i) =>
+                              i === lIdx
+                                ? { ...l, difficulty: e.target.value as LevelDifficulty }
+                                : l
+                            ),
+                          })
+                        }
+                        className="sm:col-span-3 px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-sky-200 disabled:opacity-70"
+                        title="Tingkat kesulitan soal level"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                ))}
+                        <option value="mudah">Mudah</option>
+                        <option value="sedang">Sedang</option>
+                        <option value="sulit">Sulit</option>
+                        <option value="sedang_sulit">Sedang &amp; Sulit</option>
+                        <option value="campuran">Campuran</option>
+                      </select>
+                      <input
+                        type="number"
+                        min={1}
+                        max={20}
+                        value={lvl.questionCount}
+                        onChange={(e) =>
+                          setEditingArea({
+                            ...editingArea,
+                            levels: editingArea.levels.map((l, i) =>
+                              i === lIdx ? { ...l, questionCount: Number(e.target.value) || 4 } : l
+                            ),
+                          })
+                        }
+                        className="sm:col-span-1 px-2 py-1.5 rounded bg-slate-900 border border-slate-700 text-white font-mono"
+                        title="Jumlah Soal"
+                      />
+                      {editingArea.levels.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingArea({
+                              ...editingArea,
+                              levels: editingArea.levels.filter((_, i) => i !== lIdx),
+                            })
+                          }
+                          className="sm:col-span-1 text-rose-400 hover:text-rose-300 flex justify-center cursor-pointer"
+                          title="Hapus level"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             </div>
 

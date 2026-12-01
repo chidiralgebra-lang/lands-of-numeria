@@ -1,10 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { FastForward, Swords } from 'lucide-react';
 import { resolveAreaBgImage } from '../data/worldData';
 import { AreaDef, HeroDef, LevelDef, MonsterDef } from '../types/game';
 import { soundEngine } from '../utils/audioEngine';
+import {
+  acquireBattleRenderer,
+  markBattleRendererWarm,
+  releaseBattleRenderer,
+} from '../utils/battleRendererPool';
 import {
   buildBattleEnvironment3D,
   resolveBattleBiome,
@@ -12,7 +16,6 @@ import {
 import {
   buildHero3D,
   buildMonster3D,
-  detectSoftwareWebGL,
   detectWebGLSupport,
   updateCharacterRigAnimation,
 } from './Character3D';
@@ -80,13 +83,17 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
-  const finishIntro = useCallback(() => {
+  const finishIntro = useCallback((immediate = false) => {
     if (completedRef.current) return;
     completedRef.current = true;
+    if (immediate) {
+      onCompleteRef.current();
+      return;
+    }
     setExiting(true);
     window.setTimeout(() => {
       onCompleteRef.current();
-    }, 180);
+    }, 60);
   }, []);
 
   // Smooth fade-in from WorldMapScreen
@@ -101,7 +108,7 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
       if (e.key === 'Escape' || e.key === ' ' || e.key === 'Enter') {
         e.preventDefault();
         soundEngine.playMenuClick();
-        finishIntro();
+        finishIntro(true);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -135,7 +142,6 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
     const mount = webglMountRef.current;
     if (!mount) return;
 
-    const isSoftwareGl = detectSoftwareWebGL();
     const biome = resolveBattleBiome(area.id, area.bgImage);
 
     const scene = new THREE.Scene();
@@ -143,36 +149,15 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
     const height = Math.max(200, mount.clientHeight);
     const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 110);
 
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({
-        alpha: false,
-        antialias: !isSoftwareGl,
-        powerPreference: 'high-performance',
-      });
-    } catch {
+    const pooled = acquireBattleRenderer(width, height);
+    if (!pooled) {
       setUseFallback2D(true);
       return;
     }
-
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.12;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
+    const { renderer, envTexture, isSoftwareGl, maxAnisotropy } = pooled;
     mount.appendChild(renderer.domElement);
+    scene.environment = envTexture;
 
-    const pmrem = new THREE.PMREMGenerator(renderer);
-    const envTarget = pmrem.fromScene(new RoomEnvironment(), 0.04);
-    scene.environment = envTarget.texture;
-    pmrem.dispose();
-
-    const maxAnisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const env = buildBattleEnvironment3D(scene, biome, {
       isSoftwareGl,
       maxAnisotropy,
@@ -251,8 +236,9 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
       }
     };
 
-    if (!isSoftwareGl) {
+    if (!isSoftwareGl && !pooled.isWarm) {
       renderer.compile(scene, camera);
+      markBattleRendererWarm();
     }
 
     // Play initial encounter whoosh audio cue
@@ -542,7 +528,7 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
       const h = Math.max(200, mount.clientHeight);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
-      renderer.setSize(w, h);
+      renderer.setSize(w, h, false);
     });
     ro.observe(mount);
 
@@ -558,11 +544,8 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
       env.dispose();
       dustGeo.dispose();
       dustMat.dispose();
-      envTarget.dispose();
-      renderer.dispose();
-      if (renderer.domElement.parentNode === mount) {
-        mount.removeChild(renderer.domElement);
-      }
+      // Keep pooled WebGLRenderer, RoomEnvironment PMREM, and compiled GPU shaders hot for BattleCanvas!
+      releaseBattleRenderer(mount);
     };
   }, [useFallback2D, area.id, area.bgImage, hero, equippedAccessory, monster, reducedMotion, animationQuality, finishIntro]);
 
@@ -629,7 +612,7 @@ export const BattleIntroScreen: React.FC<BattleIntroScreenProps> = ({
           type="button"
           onClick={() => {
             soundEngine.playMenuClick();
-            finishIntro();
+            finishIntro(true);
           }}
           className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-950/85 hover:bg-slate-800 border border-slate-700 text-xs sm:text-sm font-semibold text-slate-200 hover:text-white transition-colors cursor-pointer"
         >

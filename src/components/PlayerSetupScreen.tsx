@@ -1,7 +1,9 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Check, Coins, Shield, Sparkles, Swords } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import { ArrowLeft, Check, Coins, RotateCw, Shield, Sparkles, Swords } from 'lucide-react';
 import { DEFAULT_PROFILE, HERO_ACCESSORIES, HEROES } from '../data/worldData';
 import { AreaDef, HeroDef, HeroId, LocalTeamConfig, PlayerProfile } from '../types/game';
+import { isAllTopicFilter } from '../utils/questionPool';
+import { Character3D, detectWebGLSupport } from './Character3D';
 import { HeroPortraitSvg } from './CharacterSvg';
 
 interface PlayerSetupScreenProps {
@@ -53,6 +55,11 @@ export const PlayerSetupScreen: React.FC<PlayerSetupScreenProps> = ({
   const activeCoins = isNewAdventure ? draftCoins : profile.coins;
   const activeUnlockedAcc = isNewAdventure ? draftUnlockedAcc : profile.unlockedAccessories;
   const activeEquippedAcc = isNewAdventure ? draftEquippedAcc : profile.equippedAccessory;
+  const selectedHero = useMemo(
+    () => heroes.find((h) => h.id === heroId) || heroes[0],
+    [heroes, heroId]
+  );
+  const webglReady = useMemo(() => detectWebGLSupport(), []);
 
   const handleBuyOrEquip = (accId: string, cost: number) => {
     const owned = activeUnlockedAcc.includes(accId);
@@ -122,11 +129,7 @@ export const PlayerSetupScreen: React.FC<PlayerSetupScreenProps> = ({
       teamAHero,
       teamBHero,
       areaId: chosenArea.id,
-      topicFilter:
-        chosenArea.mathTopic === 'Campuran & Pengayaan' ||
-        chosenArea.mathTopic === 'Campuran & Pengayaan HOTS'
-          ? 'ALL'
-          : chosenArea.mathTopic,
+      topicFilter: isAllTopicFilter(chosenArea.mathTopic) ? 'ALL' : chosenArea.mathTopic,
       questionCountPerTeam: 0,
       difficulty: teamDifficulty,
     });
@@ -197,43 +200,98 @@ export const PlayerSetupScreen: React.FC<PlayerSetupScreenProps> = ({
                 </div>
               </div>
 
-              {/* Hero Selection */}
+              {/* Hero Selection + Interactive 3D Stage */}
               <div className="space-y-3">
-                <h2 className="text-sm font-bold text-slate-200">Pilih Hero</h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {heroes.map((h) => {
-                    const selected = heroId === h.id;
-                    return (
-                      <button
-                        key={h.id}
-                        type="button"
-                        onClick={() => setHeroId(h.id)}
-                        className={`p-4 rounded-xl text-left border transition-all cursor-pointer flex flex-col gap-3 ${
-                          selected
-                            ? 'bg-amber-500/10 border-amber-400 shadow-lg shadow-amber-500/10'
-                            : 'bg-slate-950 border-slate-800 hover:border-slate-700'
-                        }`}
-                      >
-                        <div className="flex items-center justify-between">
-                          <HeroPortraitSvg heroId={h.visualId || h.id} className="w-14 h-14" />
-                          {selected && (
-                            <span className="p-1 rounded-full bg-amber-400 text-slate-950">
-                              <Check className="w-3.5 h-3.5" />
-                            </span>
-                          )}
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-bold text-slate-200">Pilih Hero & Pratinjau 3D</h2>
+                  {webglReady && (
+                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+                      <RotateCw className="w-3.5 h-3.5 text-amber-400" />
+                      <span>Geser model untuk memutar 3D</span>
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
+                  {/* Live Interactive 3D Hero Stage */}
+                  <div className="lg:col-span-5 rounded-2xl bg-slate-950 border border-slate-800 overflow-hidden flex flex-col">
+                    <div className="relative h-64 sm:h-72 w-full bg-gradient-to-b from-slate-900 via-slate-950 to-slate-950 flex items-center justify-center">
+                      {webglReady && selectedHero ? (
+                        <Character3D
+                          hero={selectedHero}
+                          equippedAccessory={activeEquippedAcc}
+                          accentColor={selectedHero.accentColor}
+                          interactiveRotate
+                          className="w-full h-full"
+                        />
+                      ) : (
+                        <HeroPortraitSvg
+                          heroId={selectedHero?.visualId || selectedHero?.id || 'ksatria'}
+                          className="w-40 h-40"
+                        />
+                      )}
+                    </div>
+                    {selectedHero && (
+                      <div className="p-4 border-t border-slate-800 bg-slate-950 space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <div>
+                            <div className="text-xs font-semibold text-amber-300">
+                              {selectedHero.title}
+                            </div>
+                            <div className="font-display text-lg font-bold text-white">
+                              {selectedHero.name} · {selectedHero.archetype}
+                            </div>
+                          </div>
+                          <div className="text-right text-xs font-mono tabular-nums text-slate-300">
+                            <div>HP {selectedHero.baseHp}</div>
+                            <div className="text-amber-300">ATK {selectedHero.baseAttack}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="text-xs text-amber-300 font-semibold">{h.archetype}</div>
-                          <div className="font-bold text-base text-white">{h.name}</div>
-                          <p className="text-xs text-slate-400 mt-1 line-clamp-2">{h.description}</p>
+                        <p className="text-xs text-slate-400">{selectedHero.description}</p>
+                        <div className="text-[11px] text-sky-300 font-medium">
+                          Jurus Utama: {selectedHero.attackName}
                         </div>
-                        <div className="pt-2 border-t border-slate-800 text-xs text-slate-300 font-mono tabular-nums flex justify-between">
-                          <span>HP {h.baseHp}</span>
-                          <span>Serangan {h.baseAttack}</span>
-                        </div>
-                      </button>
-                    );
-                  })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4 Hero Selection Cards */}
+                  <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {heroes.map((h) => {
+                      const selected = heroId === h.id;
+                      return (
+                        <button
+                          key={h.id}
+                          type="button"
+                          onClick={() => setHeroId(h.id)}
+                          className={`p-4 rounded-xl text-left border transition-all cursor-pointer flex flex-col justify-between gap-3 ${
+                            selected
+                              ? 'bg-amber-500/10 border-amber-400 shadow-lg shadow-amber-500/10'
+                              : 'bg-slate-950 border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between">
+                              <HeroPortraitSvg heroId={h.visualId || h.id} className="w-14 h-14" />
+                              {selected && (
+                                <span className="p-1 rounded-full bg-amber-400 text-slate-950">
+                                  <Check className="w-3.5 h-3.5" />
+                                </span>
+                              )}
+                            </div>
+                            <div>
+                              <div className="text-xs text-amber-300 font-semibold">{h.archetype}</div>
+                              <div className="font-bold text-base text-white">{h.name}</div>
+                              <p className="text-xs text-slate-400 mt-1 line-clamp-2">{h.description}</p>
+                            </div>
+                          </div>
+                          <div className="pt-2 border-t border-slate-800 text-xs text-slate-300 font-mono tabular-nums flex justify-between">
+                            <span>HP {h.baseHp}</span>
+                            <span>Serangan {h.baseAttack}</span>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 

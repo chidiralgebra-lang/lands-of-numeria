@@ -110,7 +110,7 @@ export const MONSTER_VISUAL_OPTIONS: Array<{
   { archetype: 'raksasa_aljabar', label: 'Raksasa Jubah Putih Tongkat Salju', primaryColor: '#e2e8f0', accentColor: '#38bdf8' },
   { archetype: 'burung_teka_teki', label: 'Burung Phoenix Merah Ekor Api', primaryColor: '#dc2626', accentColor: '#fde047' },
   { archetype: 'penyihir_logika', label: 'Penyihir Jubah Hitam Tongkat Sihir', primaryColor: '#1e293b', accentColor: '#a855f7' },
-  { archetype: 'raja_matematika', label: 'Malaikat Bersayap Putih', primaryColor: '#f8fafc', accentColor: '#fde047' },
+  { archetype: 'raja_matematika', label: 'Guru Batik PGRI & Kopiah (Angka 0–9)', primaryColor: '#1e293b', accentColor: '#f8fafc' },
 ];
 
 export const HEROES: HeroDef[] = [
@@ -206,7 +206,7 @@ export const HERO_ACCESSORIES: HeroAccessory[] = [
 export const MONSTERS: Record<string, MonsterDef> = {
   slime_angka: {
     id: 'slime_angka',
-    name: 'Slime Angka',
+    name: 'Macan Aljabar',
     archetype: 'slime_angka',
     tier: 'reguler',
     maxHp: 90,
@@ -218,7 +218,7 @@ export const MONSTERS: Record<string, MonsterDef> = {
   },
   raja_slime: {
     id: 'raja_slime',
-    name: 'Raja Slime',
+    name: 'Raja Singa Aljabar',
     archetype: 'raja_slime',
     tier: 'boss',
     maxHp: 140,
@@ -331,10 +331,10 @@ export const MONSTERS: Record<string, MonsterDef> = {
     tier: 'boss',
     maxHp: 220,
     attackPower: 25,
-    attackPattern: 'Cahaya Sayap Semesta',
-    description: 'Sosok malaikat bersayap putih agung penguasa ujian akhir Dimensi Tantangan.',
-    primaryColor: '#f8fafc',
-    accentColor: '#fde047',
+    attackPattern: 'Tunjukan Tongkat & Badai Angka 0–9',
+    description: 'Sosok guru pria berwibawa mengenakan batik PGRI dan kopiah hitam dengan tongkat penunjuk kayu serta angka 0–9 yang mengorbit di atas kepalanya.',
+    primaryColor: '#1e293b',
+    accentColor: '#f8fafc',
   },
 };
 
@@ -364,7 +364,7 @@ export const DEFAULT_AREAS: AreaDef[] = [
       },
       {
         id: 'hutan_lv2',
-        name: 'Takhta Raja Slime Logaritma',
+        name: 'Takhta Raja Singa Aljabar',
         monsterId: 'raja_slime',
         questionCount: 5,
         difficulty: 'campuran',
@@ -523,8 +523,8 @@ export const DEFAULT_AREAS: AreaDef[] = [
     name: 'Dimensi Tantangan',
     order: 6,
     mathTopic: 'Campuran & Pengayaan HOTS',
-    description: 'Uji ketangguhan penuh menghadapi soal HOTS SMA/SMK Kelas X lintas topik melawan sang Raja Matematika.',
-    gradeRecommendation: 'SMA/SMK Kelas X (HOTS)',
+    description: 'Uji ketangguhan penuh menghadapi semua soal (demo maupun soal baru dari guru) tingkat sedang dan sulit lintas topik melawan sang Raja Matematika.',
+    gradeRecommendation: 'SMA/SMK Kelas X (Sedang & Sulit)',
     bgImage: titleBackdropImg,
     fallbackGradient: 'linear-gradient(180deg, #881337 0%, #0f172a 100%)',
     accentColor: '#f43f5e',
@@ -537,7 +537,7 @@ export const DEFAULT_AREAS: AreaDef[] = [
         name: 'Ujian Raja Matematika',
         monsterId: 'raja_matematika',
         questionCount: 6,
-        difficulty: 'sulit',
+        difficulty: 'sedang_sulit',
         topicFilter: 'ALL',
         rewardXp: 300,
         rewardCoins: 140,
